@@ -65,7 +65,8 @@ var TabellifyAiClient = {
     NETWORK: "network", // offline, DNS, TLS, CORS, a redirect (refused), or an unreadable body
     TOO_LARGE: "too-large", // the answer is over MAX_RESPONSE_BYTES
     BAD_URL: "bad-url", // URL not under the provider's base URL, or unknown provider
-    BAD_REQUEST: "bad-request", // malformed descriptor or key (programming error); nothing sent
+    // Not "bad-request": the provider model uses that name for an HTTP 400 answer.
+    INVALID_REQUEST: "invalid-request", // malformed descriptor or key (programming error); nothing sent
   }),
 
   /** Methods the provider model may use. Test key and runs use POST; GET is for listings. */
@@ -271,7 +272,7 @@ var TabellifyAiClient = {
         const provider = auth?.provider;
         if (!M.isAllowedUrl(provider, request?.url)) return { ok: false, error: M.ERRORS.BAD_URL };
         const clean = M.cleanRequest(request);
-        if (!clean || !M.isUsableKey(auth?.apiKey)) return { ok: false, error: M.ERRORS.BAD_REQUEST };
+        if (!clean || !M.isUsableKey(auth?.apiKey)) return { ok: false, error: M.ERRORS.INVALID_REQUEST };
 
         const entry = {
           controller: new AbortCtl(),

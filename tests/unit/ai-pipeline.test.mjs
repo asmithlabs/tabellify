@@ -390,7 +390,7 @@ test("contract: every client failure code maps to an Outcome the provider model 
 });
 
 test(
-  "contract: a request the client refuses before sending (bad-url / bad-request) is not retried as a network error",
+  "contract: a request the client refuses before sending (bad-url / invalid-request) is not retried as a network error",
   {
     todo:
       "MISMATCH: TabellifyAiClient returns { ok:false, error:'bad-url' | 'bad-request' } (nothing sent), " +
@@ -398,7 +398,7 @@ test(
       "nextStep() retries 3 times and then moves on to the next paper instead of stopping the run.",
   },
   () => {
-    for (const error of [Client.ERRORS.BAD_URL, Client.ERRORS.BAD_REQUEST]) {
+    for (const error of [Client.ERRORS.BAD_URL, Client.ERRORS.INVALID_REQUEST]) {
       const step = P.nextStep(P.classify("anthropic", toOutcome({ ok: false, error })), 0);
       assert.equal(step.action, "stop-run", `${error}: ${JSON.stringify(step)}`);
     }

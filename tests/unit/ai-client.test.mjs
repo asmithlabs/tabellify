@@ -229,7 +229,7 @@ test("T5: a descriptor that sets its own auth header is refused, nothing sent", 
   for (const name of ["Authorization", "x-api-key", "X-API-KEY"]) {
     const req = { ...anthropicRequest(), headers: { [name]: "sk-other" } };
     const r = await client.send(req, { provider: "anthropic", apiKey: KEY });
-    assert.deepEqual(plain(r), { ok: false, error: "bad-request" });
+    assert.deepEqual(plain(r), { ok: false, error: "invalid-request" });
   }
   assert.equal(fetch.calls.length, 0);
 });
@@ -249,7 +249,7 @@ test("T5: a missing or malformed key, method, body or header is refused, nothing
   ];
   for (const [req, auth] of bad) {
     const r = await client.send(req, auth);
-    assert.deepEqual(plain(r), { ok: false, error: "bad-request" }, JSON.stringify(req.method));
+    assert.deepEqual(plain(r), { ok: false, error: "invalid-request" }, JSON.stringify(req.method));
   }
   assert.equal(fetch.calls.length, 0);
   assert.equal(timers.active.size, 0);
