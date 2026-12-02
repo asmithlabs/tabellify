@@ -57,6 +57,7 @@ var TabellifyAiRuns = {
     papers: 100,
     suggestions: 200,
     quote: 1000,
+    quoteMinWordChars: 3,
     hint: 500,
     hints: 300,
     tags: 10000,
@@ -112,6 +113,23 @@ var TabellifyAiRuns = {
   /** Model IDs, exactly the rule for a typed "Other model ID…" (ADR-0026 §1). */
   get MODEL_PATTERN() {
     return /^[A-Za-z0-9._:-]{1,100}$/;
+  },
+
+  /**
+   * Characters a stored quote may not contain: control characters other than tab, line feed
+   * and carriage return, the bidi embeddings, overrides and isolates (they can make the text
+   * on screen read differently from the text stored), and lone surrogates (half of a UTF-16
+   * pair, not a character). The same rule as TabellifyAiSuggestions.FORBIDDEN_CHARS_RE, so a
+   * hand-edited ai-runs.json cannot bring back a quote check() would refuse
+   * (tests/unit/ai-pipeline.test.mjs checks both agree).
+   */
+  get FORBIDDEN_CHARS_RE() {
+    return /[\u202A-\u202E\u2066-\u2069]|(?![\t\n\r])\p{Cc}|\p{Cs}/u;
+  },
+
+  /** A letter or digit: what LIMITS.quoteMinWordChars counts. */
+  get WORD_CHAR_RE() {
+    return /[\p{L}\p{N}]/gu;
   },
 
   /** The providers of ADR-0021 §1. */
@@ -172,6 +190,11 @@ var TabellifyAiRuns = {
   /** A non-empty text. */
   isText(value) {
     return typeof value === "string" && value !== "";
+  },
+
+  /** How many letters and digits a quote has after Unicode NFKC. */
+  wordCharCount(text) {
+    return text.normalize("NFKC").match(this.WORD_CHAR_RE)?.length ?? 0;
   },
 
   /** The number of an ID such as "r12" or "s7". */
@@ -338,12 +361,19 @@ var TabellifyAiRuns = {
     if (typeof s.quote !== "string" || s.quote === "" || s.quote.length > this.LIMITS.quote) {
       return `quote is not a text of 1-${this.LIMITS.quote} characters`;
     }
+    if (this.FORBIDDEN_CHARS_RE.test(s.quote)) return "quote has a control, bidi or lone surrogate character";
     // 0-based page; null when no page is known (ADR-0024 §3.4: the model's page was ignored
     // and the quote was not found).
     if (s.pageIndex !== null && !this.isCounter(s.pageIndex, 0)) return "pageIndex is not null or a non-negative integer";
     if (!this.CHECK_STATES.includes(s.checkState)) return "checkState is not known";
     if (typeof s.verified !== "boolean") return "verified is not true or false";
     if (s.verified !== s.checkState.startsWith("found")) return "verified does not match checkState";
+    // Only a "too-short" suggestion may have fewer than quoteMinWordChars letters or digits:
+    // every other one was looked for, which check() does only from that many. Counted after
+    // NFKC, as check() counts its normalised quote (a ligature "ﬁ" is two letters there).
+    if (s.checkState !== "too-short" && this.wordCharCount(s.quote) < this.LIMITS.quoteMinWordChars) {
+      return `quote has fewer than ${this.LIMITS.quoteMinWordChars} letters or digits`;
+    }
     if (!this.DECISIONS.includes(s.decision)) return "decision is not known";
     // Unverified suggestions cannot be accepted (ADR-0024 §3).
     if (s.decision === "accepted" && !s.verified) return "an unverified suggestion is accepted";

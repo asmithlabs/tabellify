@@ -336,7 +336,7 @@ test("savePaper: refusals — unknown run, repeated paper, unknown tag, long quo
   assert.deepEqual(plain(M.savePaper(data, "r9", ok)), { ok: false, error: "unknown-run" });
   const once = M.savePaper(data, "r1", ok).data;
   assert.deepEqual(plain(M.savePaper(once, "r1", ok)), { ok: false, error: "paper-exists" });
-  const sug = (over) => ({ ...ok, suggestions: [{ tag: "A", quote: "q", pageIndex: 0, checkState: "found", verified: true, ...over }] });
+  const sug = (over) => ({ ...ok, suggestions: [{ tag: "A", quote: "a quote", pageIndex: 0, checkState: "found", verified: true, ...over }] });
   assert.deepEqual(plain(M.savePaper(data, "r1", sug({ tag: "Z" }))), { ok: false, error: "unknown-tag" });
   // Quotes over 1,000 characters are refused, not cut (ADR-0024 §2).
   assert.deepEqual(plain(M.savePaper(data, "r1", sug({ quote: "x".repeat(1001) }))), { ok: false, error: "limit-quote", limit: "quote" });
@@ -348,7 +348,7 @@ test("savePaper: refusals — unknown run, repeated paper, unknown tag, long quo
   for (const [checkState, verified] of [["found", true], ["found-page-unchecked", true], ["not-found", false], ["too-short", false], ["not-checked", false]]) {
     assert.equal(M.savePaper(data, "r1", sug({ checkState, verified })).ok, true, checkState);
   }
-  const many = { ...ok, suggestions: Array.from({ length: 201 }, () => ({ tag: "A", quote: "q", pageIndex: 0, checkState: "found", verified: true })) };
+  const many = { ...ok, suggestions: Array.from({ length: 201 }, () => ({ tag: "A", quote: "a quote", pageIndex: 0, checkState: "found", verified: true })) };
   assert.deepEqual(plain(M.savePaper(data, "r1", many)), { ok: false, error: "limit-suggestions", limit: "suggestions" });
   // Skipped / failed papers keep no suggestions, and need a known reason.
   assert.equal(M.savePaper(data, "r1", { ...sug({}), status: "error", reason: "bad-output" }).error, "invalid");
@@ -479,4 +479,28 @@ test("the model file uses no Zotero, DOM, file, network or clock globals", () =>
   const code = readFileSync(modelFile, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "$1");
   assert.match(code, /var TabellifyAiRuns\b/);
   assert.doesNotMatch(code, /\b(?:Zotero|window|document|IOUtils|PathUtils|Services|ChromeUtils|fetch|Date\.now|new Date)\b/);
+});
+
+test("validate: a loaded quote with a forbidden character, or too few letters or digits, is refused", () => {
+  const quoteOf = (d) => d.runs[0].papers[0].suggestions[0];
+  for (const bad of ["\u0000", "\u0007", "\u001B", "\u007F", "\u0085", "‪", "‮", "⁦", "⁩", "\uD83C", "\uDF21"]) {
+    rejects((d) => { quoteOf(d).quote = `Heat ${bad}index`; }, /quote has a control, bidi or lone surrogate character/);
+  }
+  // Tab, line breaks and a correct surrogate pair are fine.
+  const d = sample();
+  quoteOf(d).quote = "Heat\tindex\r\nwas \u{1F321} computed";
+  assert.equal(M.validate(d).ok, true);
+  // Fewer than 3 letters or digits: only a "too-short" suggestion may have that.
+  for (const [checkState, verified] of [["found", true], ["found-page-unchecked", true], ["not-found", false], ["not-checked", false]]) {
+    rejects((x) => { Object.assign(quoteOf(x), { quote: "a b", checkState, verified, decision: "pending", decidedAt: null }); },
+      /quote has fewer than 3 letters or digits/);
+  }
+  const short = sample();
+  Object.assign(quoteOf(short), { quote: "a b", checkState: "too-short", verified: false, decision: "pending", decidedAt: null });
+  assert.equal(M.validate(short).ok, true);
+  // Counted after NFKC, as check() counts: the ligature "ﬁ" is two letters.
+  const lig = sample();
+  quoteOf(lig).quote = "ﬁn";
+  assert.equal(M.validate(lig).ok, true);
+  assert.equal(M.LIMITS.quoteMinWordChars, 3);
 });

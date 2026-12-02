@@ -667,7 +667,7 @@ test("contract: setDecision() and decide() agree on every review transition", ()
           for (const now of [LATER, "", "2026-12-01", "yesterday", "2026-12-01T10:20:00+01:00", "2026-13-45T10:20:00.000Z", 1764584400000]) {
             const { data, runId } = startedRun();
             const saved = Runs.savePaper(data, runId, { itemKey: "K1", attachmentKey: null, status: "done",
-              suggestions: [{ tag: "Heat index", quote: "q", pageIndex: 0, checkState: verified ? "found" : "not-found", verified }] }).data;
+              suggestions: [{ tag: "Heat index", quote: "a quote", pageIndex: 0, checkState: verified ? "found" : "not-found", verified }] }).data;
             const raw = JSON.parse(JSON.stringify(saved));
             const s = raw.runs[0].papers[0].suggestions[0];
             s.decision = from;
@@ -807,6 +807,22 @@ test("chain: whether a page was checked survives savePaper and a reload (spec 'T
 
 test("contract: the suggestions model and the runs model know the same check states", () => {
   assert.deepEqual(plain(S.CHECK_STATES), plain(Runs.CHECK_STATES));
+});
+
+test("contract: the suggestions model and the runs model refuse the same quote characters and minimum", () => {
+  assert.equal(S.FORBIDDEN_CHARS_RE.source, Runs.FORBIDDEN_CHARS_RE.source);
+  assert.equal(S.FORBIDDEN_CHARS_RE.flags, Runs.FORBIDDEN_CHARS_RE.flags);
+  assert.equal(S.LIMITS.quoteMinWordChars, Runs.LIMITS.quoteMinWordChars);
+  // Every suggestion check() keeps can be saved: too-short ones included.
+  const r = S.check({ suggestions: [
+    { tag: "Heat index", quote: "a b", page: 1 },
+    { tag: "Heat index", quote: "\uFB01n", page: 1 },
+    { tag: "Temperature", quote: "the heat index", page: 1 },
+  ] }, { tags: TAGS, text: ["Here the heat index and \uFB01n."] });
+  const { data, runId } = startedRun();
+  const saved = Runs.savePaper(data, runId, { itemKey: "K1", attachmentKey: null, status: "done", suggestions: plain(r.suggestions) });
+  assert.equal(saved.ok, true, saved.error);
+  assert.deepEqual(plain(r.suggestions.map((s) => s.checkState)), ["too-short", "found", "found"]);
 });
 
 test("chain: a quote of exactly 1,000 characters passes check() and savePaper(); 1,001 is refused by check()", () => {
