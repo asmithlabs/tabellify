@@ -74,8 +74,8 @@ var TabellifyAiClient = {
     INVALID_REQUEST: "invalid-request", // malformed descriptor or key (programming error); nothing sent
   }),
 
-  /** Methods the provider model may use. Test key and runs use POST; GET is for listings. */
-  METHODS: Object.freeze(["GET", "POST"]),
+  /** Methods the provider model may use: Test key and runs both use POST, nothing else. */
+  METHODS: Object.freeze(["POST"]),
 
   /**
    * Answer headers copied into the result (lower-case names). Everything else is dropped:
@@ -137,7 +137,6 @@ var TabellifyAiClient = {
     const { method, headers, body } = /** @type {any} */ (request);
     if (!this.METHODS.includes(method)) return null;
     if (body !== undefined && typeof body !== "string") return null;
-    if (method === "GET" && body !== undefined) return null;
     /** @type {Record<string, string>} */
     const copy = Object.create(null);
     if (headers !== undefined) {
@@ -232,6 +231,14 @@ var TabellifyAiClient = {
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
+        // A fetch body stream yields Uint8Array chunks. Anything else (a string, a plain
+        // object with a made-up byteLength) would make the byte count meaningless, so the
+        // request is stopped and reported as a network failure. The check works across
+        // windows ("realms"), where `instanceof Uint8Array` would not.
+        if (!ArrayBuffer.isView(value) || Object.prototype.toString.call(value) !== "[object Uint8Array]") {
+          entry.controller.abort();
+          throw new TypeError("unreadable body");
+        }
         total += value.byteLength;
         if (total > M.MAX_RESPONSE_BYTES) {
           entry.reason = M.ERRORS.TOO_LARGE;

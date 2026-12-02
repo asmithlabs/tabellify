@@ -246,6 +246,7 @@ test("T5: a missing or malformed key, method, body or header is refused, nothing
     [{ ...anthropicRequest(), headers: { "x-a": "1\r\nx-b: 2" } }, { provider: "anthropic", apiKey: KEY }],
     [{ ...anthropicRequest(), headers: { "bad name": "1" } }, { provider: "anthropic", apiKey: KEY }],
     [{ url: ANTHROPIC_URL, method: "GET", body: "x" }, { provider: "anthropic", apiKey: KEY }],
+    [{ url: ANTHROPIC_URL, method: "GET" }, { provider: "anthropic", apiKey: KEY }],
   ];
   for (const [req, auth] of bad) {
     const r = await client.send(req, auth);
@@ -370,6 +371,31 @@ test("T5: a body that fails while reading is a network error", async () => {
   const r = await client.send(anthropicRequest(), { provider: "anthropic", apiKey: KEY });
   assert.deepEqual(plain(r), { ok: false, error: "network" });
   assert.equal(timers.active.size, 0);
+});
+
+test("T5: a body chunk that is not a Uint8Array stops the request as a network error", async () => {
+  const bogus = [
+    "a string",
+    { byteLength: 1, length: 1 },
+    new Uint16Array(4),
+    new DataView(new ArrayBuffer(4)),
+    { [Symbol.toStringTag]: "Uint8Array", byteLength: 0 },
+    null,
+  ];
+  for (const chunk of bogus) {
+    let signal;
+    const fetch = fakeFetch({
+      respond: (url, init) => {
+        signal = init.signal;
+        return { status: 200, headers: headersOf({}), body: bodyOf([enc.encode("{"), chunk, enc.encode("}")]) };
+      },
+    });
+    const { client, timers } = setup({ fetch });
+    const r = await client.send(anthropicRequest(), { provider: "anthropic", apiKey: KEY });
+    assert.deepEqual(plain(r), { ok: false, error: "network" }, String(chunk));
+    assert.equal(signal.aborted, true, "the request is aborted");
+    assert.equal(timers.active.size, 0);
+  }
 });
 
 // ---------------------------------------------------------------- 1 MB cap
