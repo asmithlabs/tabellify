@@ -134,7 +134,7 @@ Output captured to `build/debug-N.txt`).
   `XMLHttpRequest` / `Zotero.HTTP.`; it contains no `https://` URL other than the two base URLs;
   requests use `redirect: "error"`.
 - [ ] AC8 `[auto]` Write guard: a new pattern "Services.logins write" is denied everywhere
-  except `content/ai-key-store.js` (and the uninstall cleanup named in T4); `removeAllLogins` is
+  except `content/ai-key-store.js` (and the uninstall cleanup, named in T6 since 2026-12-02); `removeAllLogins` is
   denied everywhere.
 - [ ] AC9 `[auto]` Unit: the Test-key request bodies and headers match ADR-0021 §6 exactly
   (Anthropic `anthropic-version: 2026-10-21`, no `temperature` / `top_p` / `top_k`; OpenAI
@@ -340,9 +340,9 @@ parallel (CLAUDE.md: parallel only for non-overlapping file scopes).
 | T2 | Record RT results in api-notes; pick CORS fallback (ADR-0021 §8) and text source (Q4); amend spec | architect | T1 | `docs/zotero-api-notes.md`, `docs/features/010-ai-fill.md` |
 | **010a** | | | | |
 | T3 | Pure provider model: Test-key requests, error classes, retry policy, constants + tests | developer | T2 | `src/content/ai-provider-model.js`, `tests/unit/ai-provider-model.test.mjs` |
-| T4 | Key store + uninstall cleanup + write-guard pattern "Services.logins write" + tests (fake `Services`) | developer | T3 | `src/content/ai-key-store.js`, `src/tabellify.js` (uninstall hook only) or `src/bootstrap.js`, `tests/unit/ai-key-store.test.mjs`, `tests/static/write-guard.test.mjs` |
+| T4 | Key store + write-guard pattern "Services.logins write" + tests (fake `Services`). **Note (2026-12-02):** the uninstall cleanup (`ADDON_UNINSTALL` hook calling `forgetAll()`, ADR-0022 §7) moved to the wiring task T6, because where the key store runs (workspace or bootstrap scope) is decided by RT-AI1 / RT-AI2 | developer | T3 | `src/content/ai-key-store.js`, `tests/unit/ai-key-store.test.mjs`, `tests/static/write-guard.test.mjs` |
 | T5 | Network client + network guard + secrets static test + tests (fake `fetch`) | developer | T3 | `src/content/ai-client.js`, `tests/unit/ai-client.test.mjs`, `tests/static/network-guard.test.mjs`, `tests/static/ai-secrets.test.mjs`, `tests/static/symmetry.test.mjs` |
-| T6 | AI settings UI (section, provider, model list, key field, Save / Test / Forget) | developer | T4, T5 | `src/content/workspace.xhtml`, `workspace.js`, `workspace.css`, `src/locale/en-US/tabellify.ftl` |
+| T6 | AI settings UI (section, provider, model list, key field, Save / Test / Forget); wiring of `TabellifyAiClient` and `TabellifyAiKeyStore` with the real platform objects; uninstall hook (moved from T4) | developer | T4, T5, T2 | `src/content/workspace.xhtml`, `workspace.js`, `workspace.css`, `src/locale/en-US/tabellify.ftl`, `src/tabellify.js` (uninstall hook only) or `src/bootstrap.js` |
 | T7 | Owner smoke test 010a (AC3–AC6, AC12); orchestrator greps the debug log for `sk-` and for any run of 40+ key-like characters | owner, orchestrator | T6 | `build/debug-N.txt` |
 | **010b** | | | | |
 | T8 | Pure suggestions model: normaliser, `check()`, decisions + tests | developer | T7 | `src/content/ai-suggestions-model.js`, `tests/unit/ai-suggestions-model.test.mjs` |
@@ -361,6 +361,43 @@ parallel (CLAUDE.md: parallel only for non-overlapping file scopes).
 | T19 | RT-AI6 write test on a throwaway PDF (snippet written after T18) | owner | T18 | — |
 | T20 | Annotation writer + undo + guards + tests | developer | T19 | `src/content/ai-annotation-writer.js`, `src/content/workspace.js`, `workspace.xhtml`, `workspace.css`, `tabellify.ftl`, `tests/unit/ai-annotation-writer.test.mjs`, `tests/static/write-guard.test.mjs` |
 | Each phase | tester → reviewer → security-auditor (ADR-0026 §5 as threat list) → docs-writer, unless Q1 keeps prototype mode | per CLAUDE.md | phase build | per agent |
+
+## Build progress (2026-12-02)
+With the owner's approval, the parts of 010a and 010b that do not depend on the runtime checks
+were built on branch `ccr-57995208-szp09m` **before** RT-AI1, RT-AI2 and RT-AI3 were run (T1 and
+T2 are still open). This changes the task order above: T8–T10 and part of T13 ran before T7.
+The new modules take every Zotero / Mozilla object **by injection** (the caller hands
+`fetch`, `Services.logins`, `OSKeyStore`, `IOUtils` … to a `create()` function), so the same
+code works in the workspace document or in the bootstrap scope, whichever RT-AI1 / RT-AI2
+allow, and unit tests run it in Node with fakes. No file in `src/` calls them yet: there is no
+UI, no workspace wiring and no uninstall hook, so **nothing is sent, stored or shown at
+runtime yet**. (Test results are reported in the branch's commits and PR; this documentation
+pass did not run `npm test`.)
+
+**Built**
+| Task | What exists | Files |
+|---|---|---|
+| T3 | Test-key requests, error classes, retry policy, constants | `src/content/ai-provider-model.js` (`buildTestKeyRequest`, `classifyTestKey`, `classify`, `nextStep`), `tests/unit/ai-provider-model.test.mjs` |
+| T4 (without the uninstall hook) | Key store; write-guard pattern "Services.logins write" | `src/content/ai-key-store.js` (`TabellifyAiKeyStore.create({ logins, LoginInfo, osKeyStore })`: `setKey`, `getKey`, `hasKey`, `forgetKey`, `forgetAll`, `clearMemory`), `tests/unit/ai-key-store.test.mjs`, `tests/static/write-guard.test.mjs` |
+| T5 | Network client, network guard, secrets static test, symmetry test | `src/content/ai-client.js` (`TabellifyAiClient.create({ fetch, AbortController, setTimeout, clearTimeout, TextDecoder, unloadTarget, log })`: `send`, `cancel`, `dispose`), `tests/unit/ai-client.test.mjs`, `tests/static/network-guard.test.mjs`, `tests/static/ai-secrets.test.mjs`, `tests/static/symmetry.test.mjs` |
+| T8 | Quote normaliser, `check()`, review decisions | `src/content/ai-suggestions-model.js` (`normalizeQuote`, `check`, `decide`, `acceptAllVerified`, `rejectAllRemaining`), `tests/unit/ai-suggestions-model.test.mjs` |
+| T9 | `ai-runs.json` pure model and store, write-guard entry 5 | `src/content/ai-runs-model.js`, `src/content/ai-runs-store.js`, `tests/unit/ai-runs-model.test.mjs`, `tests/unit/ai-runs-store.test.mjs`, `tests/static/write-guard.test.mjs` |
+| T10 | Paper requests, structured-output parsing, estimate, run limits, system prompt, curated model list and dated price table (Anthropic only, see Q20) | `src/content/ai-provider-model.js` (`buildPaperRequest`, `parseResponse`, `estimate`, `planRun`, `SYSTEM_PROMPT`, `CURATED_MODELS`, `PRICING`), `tests/unit/ai-provider-model.test.mjs` |
+| T13 (pure part) | CSV option "Include accepted AI suggestions" (cells written as `AI`) | `src/content/csv-model.js` (`AI_CELL`, `aiTagsFor`, options `includeAi` / `aiCells`), `tests/unit/csv-model.test.mjs` |
+
+**Not built, and why**
+| Task | Blocked on |
+|---|---|
+| T1, T2 | The owner has not run RT-AI1, RT-AI2, RT-AI3 yet; the architect records the results and picks the CORS fallback (ADR-0021 §8) and text source (Q4) |
+| T6 (settings UI, wiring, uninstall hook) | RT-AI1 (can the workspace document call the providers, is `Services` a global there) and RT-AI2 (Login Manager + OS key store round trip, Keychain prompt); also Q20, Q24, Q25 |
+| T7 | T6 |
+| T11 (run controller) | RT-AI3 (text source and page breaks, Q4), RT-AI1 (where the network call runs); also Q21, Q22, Q23 |
+| T12 (review queue UI, Show in PDF, hints editor) | T11; the `Zotero.Reader.open` `location` check (`docs/zotero-api-notes.md`) |
+| T13 (UI part: "AI" marker in the table, CSV checkbox, strings, CSS) | T12 (same files as T11 / T12: `workspace.js`, `workspace.xhtml`, `workspace.css`, `tabellify.ftl`) |
+| T14 | T13 |
+
+Questions found while building are Q20–Q25 below. Q21, Q22 and Q23 need ADR amendments, which
+only the owner can approve; the ADRs were not changed.
 
 ## Open questions
 Each has options and a recommendation. The ADRs repeat the ones they decide.
@@ -412,3 +449,127 @@ Each has options and a recommendation. The ADRs repeat the ones they decide.
     rows and cells"; please confirm.
 19. **Model list.** (a) A curated short list per provider (checked each release) plus "Other
     model ID…", (b) free text only. *Recommended: (a).*
+
+Questions 20–25 were added on 2026-12-02 while building (see "Build progress"). Each names the
+code it is about.
+
+20. **OpenAI model IDs, prices and response details could not be verified.** OpenAI's docs
+    could not be reached from the build environment, so in `src/content/ai-provider-model.js`
+    `CURATED_MODELS.openai` is an empty list and `PRICING.openai` has no prices (`asOf: null`).
+    Effects: `defaultModel("openai")` returns `null`, so an OpenAI user must type a model with
+    "Other model ID…" before **Test key** can run (`buildTestKeyRequest` needs a model), and
+    `priceFor()` finds no price, so the run dialog shows a tokens-only estimate. OpenAI
+    response handling that rests on unchecked facts:
+    - `classifyHttpError()`: a 429 with `error.code === "insufficient_quota"` is treated as
+      `spend-limit` (stop the run). Marked **UNVERIFIED** in the code.
+    - `buildPaperRequest()`: `text.format.name` is set to `SCHEMA_NAME`
+      (`"tabellify_suggestions"`); the code comment says OpenAI requires a name. ADR-0021's
+      checked shape is `text: { format: { type: "json_schema", "strict": true, "schema": … } }`,
+      without `name`. **UNVERIFIED.**
+    - `parseOpenai()`: `status === "incomplete"` with `incomplete_details.reason` values
+      `"max_output_tokens"` (→ `cut-off`) and `"content_filter"` (→ `refused`), and a
+      `refusal` content part. ADR-0026 §4 only says "an incomplete response". **UNVERIFIED.**
+    - (Related) Whether OpenAI's reasoning models count reasoning tokens toward
+      `max_output_tokens`, as Claude's thinking does (Q21). **UNVERIFIED.**
+    Options: (a) the owner allows `platform.openai.com` and `developers.openai.com` (the domain
+    ADR-0021 cites) in the build environment's network settings, and the architect verifies
+    the list, prices and the three response details, with links, before the 010b smoke test
+    (T14); (b) the owner reads the OpenAI pages and pastes the facts into the session;
+    (c) ship 010a / 010b with OpenAI as "Other model ID…" only and tokens-only estimates, and
+    verify later; (d) Claude first, OpenAI in a later release (Q2 option b).
+    *Recommended: (a)*, before T14 at the latest; until then OpenAI stays usable with a typed
+    model ID, and the unverified error codes fail on the safe side (stop the run).
+21. **Claude models think before answering, and thinking counts toward the output limit.**
+    Anthropic's [Effort page](https://platform.claude.com/docs/en/build-with-claude/effort)
+    (read 2026-12-02) says, for the three curated models: Claude Opus 5.5 "Adaptive thinking is
+    always on and can't be turned off" (`thinking: {"type": "disabled"}` returns 400); Claude
+    Sonnet 5.5 "Thinking counts toward `max_tokens` even when the thinking content isn't
+    returned"; Claude Haiku 5.5 "Thinking is on by default and counts toward `max_tokens`".
+    Default effort is `high` on Sonnet 5.5 and `medium` on Opus 5.5 and Haiku 5.5; it is set
+    with `output_config.effort` (`low`, `medium`, `high`, `xhigh`, `max`), and "Effort is a
+    behavioral signal, not a strict token budget." `buildPaperRequest()` sends
+    `max_tokens: 4000` (ADR-0026 §2 default `outputTokensPerRequest`) and no effort or
+    thinking field (its comment says "no thinking settings"). **Risk:** thinking uses up part
+    of the 4,000 tokens, the answer is cut off (`stop_reason: "max_tokens"` → `cut-off` →
+    paper `error` / `bad-output` with the hint "too many columns"), and the user pays for a
+    paper with no suggestions. The Test-key request (`max_tokens: 16`) is not affected:
+    `classifyTestKey()` accepts any 2xx answer, even a cut-off one (whether Anthropic accepts
+    a 16-token limit with thinking on is **UNVERIFIED**; RT-AI1 / T7 shows it).
+    Options: (a) send `output_config: { effort: "low" }` in every Anthropic paper request
+    (the page recommends `low` for "simple, high-volume requests"; finding quotes is
+    extraction work); (b) raise the default output limit (for example 16,000, hard maximum
+    32,000), which also raises the high end of every cost estimate, because the estimate
+    counts `max_tokens` per paper (ADR-0026 §3); (c) both; (d) turn thinking off where the
+    model allows it (Sonnet 5.5 `thinking: {"type": "between_tools"}`, Haiku 5.5
+    `"disabled"`; impossible on Opus 5.5), which means per-model request bodies.
+    *Recommended: (c)* with `low` effort and a moderate raise (number set by the owner),
+    checked on the 3-paper test collection in T14. Every option **needs an ADR-0026
+    amendment** (§2 limits table; and a sentence allowing the `effort` field in the request
+    body, which ADR-0021 §5–§6 do not list); the developer changes `buildPaperRequest()` and
+    `DEFAULT_LIMITS` / `HARD_MAX_LIMITS` only after the owner approves it.
+22. **"Page not checked" cannot be stored.** In whole-text mode (the text source has no page
+    breaks), `TabellifyAiSuggestions.check()` (`src/content/ai-suggestions-model.js`) returns
+    each suggestion with `pageChecked: false`, so the review queue can show "p. N (not
+    checked)" (spec "Text source and pages"). ADR-0024 §1's suggestion schema has no such
+    field, so `src/content/ai-runs-model.js` cannot keep it: `savePaper()` copies only `tag`,
+    `quote`, `pageIndex`, `verified`, and the strict check `suggestionProblem()` refuses any
+    other key. After a save (and after a restart) a checked page and an unchecked page look
+    the same. The run record has no text-source field either, so nothing can be derived from
+    it today. Options: (a) amend ADR-0024 §1: add `pageChecked` (boolean) to each
+    suggestion; (b) amend ADR-0024 §1: add one field per paper (for example `pagesKnown`,
+    boolean, on `done` papers), because whether the text had page breaks is a property of the
+    paper's text, and the UI derives "not checked" from it; (c) no field: if RT-AI3 / Q4 picks
+    a text source that **always** or **never** keeps page breaks, the UI shows one fixed rule
+    for every run made with that source. *Recommended:* decide after RT-AI3; (c) if the
+    source's behaviour is fixed, otherwise (b). No `ai-runs.json` exists yet on any computer,
+    so (a) or (b) can still go into `schemaVersion` 1.
+23. **Paper error reason `bad-request` is not in ADR-0024.** `classifyHttpError()` in
+    `src/content/ai-provider-model.js` returns `bad-request` for a 400 (other than Anthropic's
+    spend-limit text), a 404, and any other status it does not know; `nextStep()` turns it
+    into `{ action: "stop-run", reason: "bad-request" }` (the next paper would fail the same
+    way, for example an unknown model ID). ADR-0024 §1's error reasons are `auth`,
+    `rate-limit`, `spend-limit`, `network`, `bad-output`, `cancelled`, and
+    `TabellifyAiRuns.ERROR_REASONS` in `src/content/ai-runs-model.js` follows ADR-0024, so the
+    run controller (T11) cannot store that paper's reason as it is. (`ai-client.js` has its own
+    `bad-request` / `bad-url` codes for a malformed request that was never sent; those are
+    programming errors, not paper reasons.) Options: (a) amend ADR-0024 §1: add `bad-request`
+    with a user message such as "The provider refused the request (for example an unknown
+    model)"; (b) the controller stores it as `bad-output` (misleading: the model never
+    answered); (c) store it as `network` (also misleading). *Recommended: (a).*
+24. **Test-key request bodies.** ADR-0021 §6 and ADR-0022 §6 say "one tiny request with no
+    paper data" but do not spell out the bodies. `buildTestKeyRequest()` in
+    `src/content/ai-provider-model.js` sends (the key header is added by `ai-client.js`):
+    - Anthropic: `POST https://api.anthropic.com/v1/messages`, headers
+      `content-type: application/json`, `anthropic-version: 2026-10-21`, body
+      `{"model": "<chosen model>", "max_tokens": 16, "messages": [{"role": "user", "content": "Reply with OK"}]}`.
+    - OpenAI: `POST https://api.openai.com/v1/responses`, header
+      `content-type: application/json`, body
+      `{"model": "<chosen model>", "input": "Reply with OK", "max_output_tokens": 16, "store": false}`.
+    Success is any 2xx answer; the answer text is not read (`classifyTestKey()`). Cost: a few
+    input tokens and at most 16 output tokens on the chosen model. Unknowns: whether OpenAI
+    has a minimum `max_output_tokens` (16 is believed to be the minimum; **UNVERIFIED**, see
+    Q20) and Q21's thinking note. Options: (a) confirm these bodies; (b) use the cheapest
+    curated model for the test instead of the chosen one (tests the key, not the model);
+    (c) a free endpoint (for example a model listing with `GET`, which `ai-client.js`
+    allows) instead of a paid request; its URL and behaviour are **UNVERIFIED** and would
+    need ADR-0021 / ADR-0023 §1 wording changes. *Recommended: (a)*: it checks the key and
+    the chosen model ID in one step, at a cost of a fraction of a cent.
+25. **Key store: how long a session-only key lives, and how often the key is decrypted.**
+    Decided after RT-AI2. Today, in `src/content/ai-key-store.js`:
+    - `TabellifyAiKeyStore.create()` keeps session-only keys (OS key store not available,
+      ADR-0022 §2) in a `Map` inside the store object, and its comment says the caller makes
+      one store per workspace document. So "session" means "until the Tabellify tab closes",
+      not "until Zotero quits".
+    - `getKey()` calls `osKeyStore.decrypt()` on **every** call; nothing is cached. ADR-0022
+      §1 allows keeping the plain key in memory for the open workspace document and dropping
+      it on `unload`. A 25-paper run calls `getKey()` at least 25 times; if macOS shows a
+      Keychain prompt on each decrypt (RT-AI2), that is 25 prompts. `hasKey()` never decrypts,
+      so drawing the settings causes no prompt.
+    Options for the session key: (a) per workspace document (as built; simplest, and the
+    key is gone when the tab closes); (b) per Zotero run (the store has to live in the
+    bootstrap scope and be cleared in `shutdown()`; the key stays in memory longer).
+    Options for decrypting: (i) every request (as built); (ii) once per run: the run
+    controller calls `getKey()` once and drops the key when the run ends, is cancelled, or the
+    document unloads; (iii) once per document, as ADR-0022 §1 allows. *Recommended: (a) and
+    (ii)*: one decrypt (at most one prompt) per run, and the plain key lives only for the
+    run. Final choice after RT-AI2 shows whether macOS prompts at all.
