@@ -32,6 +32,11 @@
 // IOUtils writes in src/content/ai-runs-store.js, which saves Tabellify's own ai-runs.json
 // (AI suggestions, decisions and hints) in <data dir>/tabellify/ (never the Zotero library).
 // Its extra rules are in the "F010b AC26" test below.
+// Feature 010a (docs/features/010-ai-fill.md, AC8; ADR-0022 §3) authorizes a sixth, of a
+// different kind: Login Manager writes ("Services.logins write") in src/content/ai-key-store.js,
+// which keeps the user's encrypted AI API key in the Zotero PROFILE's login store (never the
+// library, never Tabellify's JSON files). Removing ALL logins is denied everywhere, that file
+// included (the "F010a AC8" tests below).
 //
 // Pattern sources: Zotero's data-object API names (Zotero.DataObject save/erase family,
 // Zotero.Item tag/field/collection/relation setters, Zotero.Collection item membership,
@@ -96,6 +101,10 @@ export const DENYLIST = [
   { name: "Zotero.Attachments write", re: /Zotero\.Attachments\.(?:import|link|create|add|save|remove|delete|erase|rename|fix|convert|move|set|download)\w*\s*\(/ },
   { name: "Zotero.Annotations write", re: /Zotero\.Annotations\.(?:save|create|add|set|erase|delete|remove|split|merge)\w*\s*\(/ },
   { name: "Zotero.Searches write", re: /Zotero\.Searches\.(?:erase|delete|remove)\w*\s*\(/ },
+  // F010a (ADR-0022): writes to the Firefox Login Manager (the profile's saved passwords),
+  // matched on the method name alone (the key store calls them on an injected `logins`
+  // object, not on `Services.logins`). Prefix match: addLogin, addLoginAsync, addLogins…
+  { name: "Services.logins write", re: /\.(?:addLogin|modifyLogin|removeLogin|removeAllLogins)\w*\s*\(/ },
 ];
 
 /**
@@ -113,6 +122,8 @@ const ALLOWLIST = [
   { file: "content/tables-store.js", pattern: "IOUtils write", spec: "docs/features/007b-saved-tables.md" },
   // F010b AC26 / ADR-0024 §1: the AI runs store writes ai-runs.json (+ .tmp/.bak) in the same folder.
   { file: "content/ai-runs-store.js", pattern: "IOUtils write", spec: "docs/features/010-ai-fill.md" },
+  // F010a AC8 / ADR-0022 §3: the key store adds, changes and removes its own Login Manager entries.
+  { file: "content/ai-key-store.js", pattern: "Services.logins write", spec: "docs/decisions/0022-ai-api-key-storage.md" },
 ];
 
 /**
@@ -152,13 +163,14 @@ test("AC6: src/ contains no Zotero library-write calls (heuristic denylist)", ()
   assert.deepEqual(violations, [], `library-write calls found:\n${violations.join("\n")}`);
 });
 
-test("F004 AC11 / F005c T6 / F008 AC17 / F007b AC22 / F010b AC26: the allow-list has exactly the five entries, each really needed", () => {
+test("F004 AC11 / F005c T6 / F008 AC17 / F007b AC22 / F010b AC26 / F010a AC8: the allow-list has exactly the six entries, each really needed", () => {
   assert.deepEqual(ALLOWLIST, [
     { file: "content/codebook-store.js", pattern: "IOUtils write", spec: "docs/features/004-codebook.md" },
     { file: "content/layout-store.js", pattern: "IOUtils write", spec: "docs/decisions/0014-table-layout-storage.md" },
     { file: "content/csv-export.js", pattern: "IOUtils write", spec: "docs/features/008-export-csv.md" },
     { file: "content/tables-store.js", pattern: "IOUtils write", spec: "docs/features/007b-saved-tables.md" },
     { file: "content/ai-runs-store.js", pattern: "IOUtils write", spec: "docs/features/010-ai-fill.md" },
+    { file: "content/ai-key-store.js", pattern: "Services.logins write", spec: "docs/decisions/0022-ai-api-key-storage.md" },
   ]);
   // A stale entry (file no longer writes) would silently allow a future write: fail instead.
   for (const a of ALLOWLIST) {
@@ -255,6 +267,54 @@ test("F010b AC26 / ADR-0024 §1: ai-runs-store.js writes only ai-runs.json (+ .t
   assert.deepEqual(offenders, []);
 });
 
+/** Removing ALL saved logins (every website password in the profile): never allowed. */
+const REMOVE_ALL_LOGINS = /removeAllLogins/;
+
+test("F010a AC8 / ADR-0022 §3: no file in src/ mentions removeAllLogins, not even in a comment", () => {
+  const offenders = listFiles(srcDir)
+    .map((f) => [relative(srcDir, f).split(sep).join("/"), f])
+    .filter(([rel]) => !/\.(?:png|svg|ico)$/i.test(rel))
+    .filter(([, f]) => REMOVE_ALL_LOGINS.test(readFileSync(f, "utf8")))
+    .map(([rel]) => rel);
+  assert.deepEqual(offenders, []);
+  // Self-test: the check catches the call in every spelling the guard would see.
+  for (const code of ["Services.logins.removeAllLogins();", "logins.removeAllLogins()", "// removeAllLogins"]) {
+    assert.match(code, REMOVE_ALL_LOGINS);
+  }
+});
+
+test("F010a AC8 / ADR-0022 §1–§3: ai-key-store.js writes only its own entries, through injected objects", () => {
+  const raw = readFileSync(join(srcDir, "content/ai-key-store.js"), "utf8");
+  const code = codeOnly(raw);
+  const count = (re) => (code.match(re) ?? []).length;
+  // No other write kind in the key store (no library, file or DB writes).
+  assert.deepEqual(findWrites(raw).filter((h) => h.pattern !== "Services.logins write"), []);
+  // Exactly these Login Manager members, each called once, all on the injected `logins`.
+  assert.deepEqual([...code.matchAll(/\blogins\s*\.\s*(\w+)/g)].map((m) => m[1]).sort(),
+    ["addLoginAsync", "findLogins", "modifyLogin", "removeLogin"]);
+  assert.equal(findWrites(code).length, 3, "one add, one modify, one remove call");
+  // Every Login Manager read and write uses Tabellify's own origin and realm, and an entry is
+  // built in one place, with Zotero's 7-argument order and the fixed username.
+  assert.match(code, /logins\.findLogins\(M\.ORIGIN, null, M\.realm\(provider\)\)/);
+  assert.equal(count(/new LoginInfo\(/g), 1);
+  assert.match(code, /new LoginInfo\(M\.ORIGIN, null, M\.realm\(provider\), M\.USERNAME, cipher, "", ""\)/);
+  assert.match(code, /ORIGIN: "chrome:\/\/tabellify",/);
+  assert.match(code, /REALM_PREFIX: "Tabellify AI: ",/);
+  assert.match(code, /USERNAME: "API Key",/);
+  // The platform objects come in through create(); the file reaches for no privileged
+  // global itself (RT-AI1 / RT-AI2 decide where they come from), and logs nothing.
+  assert.doesNotMatch(code, /\b(?:Services|ChromeUtils|Components|Zotero|IOUtils|PathUtils|fetch|console)\b/);
+  // OS key store: encrypt and decrypt only, decrypt with the default reauth (one argument).
+  assert.deepEqual([...code.matchAll(/\bosKeyStore\s*\.\s*(\w+)\s*\(/g)].map((m) => m[1]).sort(), ["decrypt", "encrypt"]);
+  assert.match(code, /await osKeyStore\.decrypt\(entries\[0\]\.password\)/);
+  // No other file in src/ writes to the Login Manager (covered by the allow-list) or names
+  // Tabellify's realm in code.
+  const offenders = sourceFiles("content/ai-key-store.js")
+    .filter(([, text]) => /Tabellify AI: /.test(codeOnly(text)))
+    .map(([rel]) => rel);
+  assert.deepEqual(offenders, []);
+});
+
 test("F008 AC17 / ADR-0017 §3: csv-export.js writes only the user-chosen path, in one narrow call", () => {
   const raw = readFileSync(join(srcDir, "content/csv-export.js"), "utf8");
   const code = codeOnly(raw);
@@ -325,6 +385,7 @@ test("AC6: guard self-test — every denylist pattern catches a known write call
     "Zotero.Attachments write": "await Zotero.Attachments.importFromFile({ file });",
     "Zotero.Annotations write": "await Zotero.Annotations.saveFromJSON(att, json);",
     "Zotero.Searches write": "await Zotero.Searches.erase(1);",
+    "Services.logins write": "await Services.logins.addLoginAsync(info);",
   };
   assert.deepEqual(
     Object.keys(fixtures).sort(),
@@ -359,6 +420,13 @@ test("AC6: guard self-test — every denylist pattern catches a known write call
     "await Zotero.File.createDirectoryIfMissing(path);",
     "await Zotero.File.copyToUnique(a, b);",
     'await Zotero.File.rename(path, "new.pdf");',
+    // Login Manager writes (F010a), on Services.logins or on any other name for it.
+    "Services.logins.addLogin(info);",
+    "await logins.addLoginAsync(info);",
+    "Services.logins.modifyLogin(old, info);",
+    "logins.removeLogin(old);",
+    "Services.logins.removeAllLogins();",
+    "Services.logins.addLogins([a, b]);",
   ]) {
     assert.ok(findWrites(code).length > 0, `not caught: ${code}`);
   }
@@ -398,6 +466,9 @@ test("AC6: guard self-test — read-only and look-alike code is not flagged", ()
     "const text = await Zotero.File.getContentsAsync(path);",
     "const db = Zotero.DBConnection;",
     "myIOUtils.writeLog(x);",
+    // Login Manager reads are not writes.
+    'const found = Services.logins.findLogins("chrome://tabellify", null, realm);',
+    "const n = Services.logins.countLogins(origin, null, realm);",
   ]) {
     assert.deepEqual(findWrites(code), [], `false positive on: ${code}`);
   }
