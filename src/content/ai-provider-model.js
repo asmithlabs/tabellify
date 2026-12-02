@@ -592,9 +592,11 @@ var TabellifyAiProvider = (() => {
         // A spend cap answers 429 with this code and no retry-after; retrying cannot help.
         const details = isPlainObject(err.details) ? err.details : {};
         if (details.error_code === "enforced_spend_limit_reached") return out("spend-limit");
-      } else if (err.code === "insufficient_quota") {
-        // UNVERIFIED (ADR-0026 context): OpenAI's code for an exhausted quota was not checked
-        // in OpenAI's "Error codes" guide. Treated as a spend limit (stop the run), the safe side.
+      } else if (OPENAI_BILLING_CODES.includes(err.code) || err.type === "insufficient_quota") {
+        // OpenAI "Error codes" guide (read 2026-12-02): "For billing-related errors, inspect
+        // `error.code` to identify the specific cause. The broader `error.type` can still be
+        // `insufficient_quota`." and "Retrying billing, spend, or quota errors won't restore
+        // API access." So stop the run.
         return out("spend-limit");
       }
       return out("rate-limit");
@@ -611,6 +613,20 @@ var TabellifyAiProvider = (() => {
     if (status >= 500 && status <= 599) return out("server");
     return out("bad-request");
   }
+
+  /**
+   * OpenAI 429 `error.code` values for credits, spend limits and usage limits, from the API
+   * errors table of https://developers.openai.com/api/docs/guides/error-codes (read
+   * 2026-12-02). Retrying cannot help, so each one stops the run (`spend-limit`). Any other
+   * 429 (e.g. "Rate limit reached for requests", `slow_down`) is a `rate-limit`.
+   */
+  const OPENAI_BILLING_CODES = Object.freeze([
+    "credit_balance_exhausted",
+    "organization_spend_limit_exceeded",
+    "project_spend_limit_exceeded",
+    "api_key_spend_limit_exceeded",
+    "organization_usage_limit_exceeded",
+  ]);
 
   /** Client failure codes (TabellifyAiClient.ERRORS) whose request was never sent. */
   const CLIENT_NOT_SENT = Object.freeze(["bad-url", "invalid-request"]);

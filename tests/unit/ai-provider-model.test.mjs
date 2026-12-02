@@ -483,7 +483,26 @@ test("classify: HTTP errors (OpenAI)", () => {
   const c = (o) => M.classify("openai", o).code;
   assert.equal(c(resp(401, { error: { type: "invalid_request_error", code: "invalid_api_key" } })), "auth");
   assert.equal(c(resp(429, { error: { code: "rate_limit_exceeded" } }, "3")), "rate-limit");
-  assert.equal(c(resp(429, { error: { code: "insufficient_quota" } })), "spend-limit");
+  // Billing, spend and usage limits: OpenAI's "Error codes" guide
+  // (https://developers.openai.com/api/docs/guides/error-codes, read 2026-12-02) gives a 429
+  // with one of these `error.code` values; "the broader `error.type` can still be
+  // `insufficient_quota`"; retrying "won't restore API access" -> stop the run.
+  for (const code of [
+    "credit_balance_exhausted",
+    "organization_spend_limit_exceeded",
+    "project_spend_limit_exceeded",
+    "api_key_spend_limit_exceeded",
+    "organization_usage_limit_exceeded",
+  ]) {
+    assert.equal(c(resp(429, { error: { type: "insufficient_quota", code } })), "spend-limit", code);
+    assert.equal(c(resp(429, { error: { code } })), "spend-limit", `${code} without type`);
+  }
+  assert.equal(c(resp(429, { error: { type: "insufficient_quota", code: "some_new_billing_code" } })), "spend-limit");
+  // Ordinary rate limits stay retryable, including the documented ramp-rate `slow_down`.
+  assert.equal(c(resp(429, { error: { type: "rate_limit_error", code: "slow_down" } }, "2")), "rate-limit");
+  assert.equal(c(resp(429, {})), "rate-limit");
+  // The billing codes are OpenAI's; an Anthropic 429 carrying one is still a rate limit.
+  assert.equal(M.classify("anthropic", resp(429, { error: { code: "credit_balance_exhausted" } })).code, "rate-limit");
   assert.equal(c(resp(400, { error: { message: "You have reached your specified API usage limits" } })), "bad-request");
   assert.equal(c(resp(503, {})), "server");
 });
