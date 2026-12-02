@@ -7,15 +7,15 @@
  *   workspace.js (controller) ──► this file builds a request DESCRIPTOR
  *                                 { url, method, headers, body }   (body = a JSON string)
  *                             ──► ai-client.js (the ONLY network file, ADR-0021 §3) adds the
- *                                 API key header (see authHeader()) and calls fetch()
+ *                                 API key header and calls fetch()
  *                             ──► this file classifies the outcome and returns a DECISION
  *                                 (accept / retry after N ms / skip to next paper / stop run)
  *                             ──► the controller acts on the decision.
  *
- * CONTRACT WITH THE NETWORK CLIENT: a descriptor never contains the API key. The client adds
- * exactly one header at send time: `headers[authHeader(p).name] = authHeader(p).prefix + key`
- * (Anthropic: `x-api-key: <key>`; OpenAI: `authorization: Bearer <key>`). The key is never
- * part of the body or the prompt (ADR-0026 §5 P2), so nothing in this file can leak it.
+ * CONTRACT WITH THE NETWORK CLIENT: a descriptor never contains the API key, nor any header
+ * that carries one. Which header that is, and its format, is defined in ONE place:
+ * TabellifyAiClient.authHeader() in ai-client.js, which adds it at send time. The key is
+ * never part of the body or the prompt (ADR-0026 §5 P2), so nothing in this file can leak it.
  *
  * PURE: no Zotero, DOM, network, timer or clock globals, so tests/unit/ai-provider-model.test.mjs
  * runs it in an empty Node `vm` sandbox. The one place a "now" is needed (an HTTP-date
@@ -51,12 +51,6 @@ var TabellifyAiProvider = (() => {
 
   /** Pinned API version (ADR-0021 §6). Version 2026-10-21 rejects temperature/top_p/top_k. */
   const ANTHROPIC_VERSION = "2026-10-21";
-
-  /** Which header carries the key, and what goes before it (see the contract above). */
-  const AUTH_HEADERS = Object.freeze({
-    anthropic: Object.freeze({ name: "x-api-key", prefix: "" }),
-    openai: Object.freeze({ name: "authorization", prefix: "Bearer " }),
-  });
 
   /** A typed "Other model ID…" must match this (ADR-0026 §1). */
   const MODEL_ID_RE = /^[A-Za-z0-9._:-]{1,100}$/;
@@ -235,7 +229,7 @@ var TabellifyAiProvider = (() => {
     if (!isValidModelId(model)) throw new TypeError("ai-invalid-model");
   }
 
-  /** Base headers per provider (without the key; see authHeader()). */
+  /** Base headers per provider (without the key: ai-client.js adds that header). */
   function baseHeaders(provider) {
     return provider === "anthropic"
       ? { "content-type": "application/json", "anthropic-version": ANTHROPIC_VERSION }
@@ -311,12 +305,6 @@ var TabellifyAiProvider = (() => {
     const table = PRICING[provider];
     const row = Object.hasOwn(table.models, model) ? table.models[model] : null;
     return row ? { asOf: table.asOf, sourceUrl: table.sourceUrl, ...row } : null;
-  }
-
-  /** @returns {{ name: string, prefix: string }} the key header the client must add */
-  function authHeader(provider) {
-    assertProvider(provider);
-    return { ...AUTH_HEADERS[provider] };
   }
 
   // ---------------------------------------------------------------------------------------
@@ -887,7 +875,6 @@ var TabellifyAiProvider = (() => {
     hasDefaultModel,
     defaultModel,
     priceFor,
-    authHeader,
     // requests
     buildTestKeyRequest,
     buildPaperRequest,
@@ -909,7 +896,7 @@ var TabellifyAiProvider = (() => {
 
 /**
  * @typedef {{ url: string, method: "POST", headers: Record<string, string>, body: string }} RequestDescriptor
- *   Everything for fetch() except the key header (added by ai-client.js via authHeader()).
+ *   Everything for fetch() except the key header (added by ai-client.js).
  * @typedef {{ title?: string, pages: string[], pagesKnown?: boolean }} PaperInput
  *   One paper's sendable parts. `pages` is the text per page; `pagesKnown: false` = one block
  *   whose page breaks are unknown. Nothing else is read.

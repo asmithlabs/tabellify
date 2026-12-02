@@ -307,14 +307,17 @@ test("contract: every provider endpoint passes the client's URL check, and only 
   }
 });
 
-test("contract: the key header the provider model describes is the one the client adds", () => {
+test("contract: no descriptor the provider model builds carries a key header (the client adds it)", () => {
   for (const p of P.PROVIDERS) {
-    const { name, prefix } = P.authHeader(p);
-    assert.deepEqual(plain(Client.authHeader(p, KEY)), { [name]: prefix + KEY }, p);
+    const [name] = Object.keys(Client.authHeader(p, KEY));
     assert.ok(Client.AUTH_HEADERS.includes(name), `${p}: the client must refuse a descriptor that sets ${name}`);
+    const descriptors = [P.buildTestKeyRequest(p, MODEL),
+      P.buildPaperRequest(p, { model: MODEL, paper: { title: PAPER.title, pages: PAPER.pages }, tags: [{ name: "Heat index" }] })];
+    for (const d of descriptors) {
+      for (const h of Object.keys(d.headers)) assert.ok(!Client.AUTH_HEADERS.includes(h.toLowerCase()), `${p}: ${h}`);
+    }
   }
 });
-
 test("contract: every descriptor the provider model builds passes the client's request check unchanged", () => {
   const descriptors = [];
   for (const p of P.PROVIDERS) {

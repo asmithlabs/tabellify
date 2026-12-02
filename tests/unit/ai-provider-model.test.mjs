@@ -80,15 +80,13 @@ test("dated price table (Anthropic as of 2026-11-03; OpenAI empty)", () => {
   assert.deepEqual(plain(M.PRICING.openai.models), {});
 });
 
-test("auth header contract: the client adds the key; descriptors never carry it", () => {
-  assert.deepEqual(plain(M.authHeader("anthropic")), { name: "x-api-key", prefix: "" });
-  assert.deepEqual(plain(M.authHeader("openai")), { name: "authorization", prefix: "Bearer " });
-  // A returned object is a copy: changing it does not change the next answer.
-  const h = M.authHeader("openai");
-  h.prefix = "x";
-  assert.equal(M.authHeader("openai").prefix, "Bearer ");
+test("auth header contract: the client adds the key; this model defines no key header", () => {
+  // The key header lives in ai-client.js only (TabellifyAiClient.authHeader).
+  assert.equal(M.authHeader, undefined);
+  assert.equal(M.AUTH_HEADERS, undefined);
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
+  assert.doesNotMatch(code, /x-api-key|Bearer |authorization/i);
 });
-
 // ---------------------------------------------------------------------------------------------
 // AC9: Test-key requests (ADR-0021 §6, ADR-0023 §1)
 // ---------------------------------------------------------------------------------------------
