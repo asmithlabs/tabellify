@@ -312,6 +312,12 @@ var TabellifyAiClient = {
             // A redirect makes the request fail instead of following it to another host
             // (ADR-0021 §3, ADR-0026 P8).
             redirect: "error",
+            // No cookies or HTTP authentication from Zotero's cookie store go with the
+            // request, the answer (which may hold paper text) is never written to or read
+            // from the HTTP cache, and no Referer header names the sending page.
+            credentials: "omit",
+            cache: "no-store",
+            referrerPolicy: "no-referrer",
           };
           if (clean.body !== undefined) init.body = clean.body;
           const response = await fetch(request.url, init);

@@ -295,13 +295,18 @@ test("T5: isAllowedUrl accepts paths under each base URL", () => {
 
 // ---------------------------------------------------------------- redirect
 
-test("T5: every request uses redirect: \"error\" and a signal", async () => {
+test("T5: every request uses redirect: \"error\", a signal, and no credentials, cache or referrer", async () => {
   const { client, fetch } = setup();
   await client.send(anthropicRequest(), { provider: "anthropic", apiKey: KEY });
   await client.send(openaiRequest(), { provider: "openai", apiKey: KEY });
+  assert.equal(fetch.calls.length, 2);
   for (const { init } of fetch.calls) {
     assert.equal(init.redirect, "error");
     assert.ok(init.signal instanceof FakeSignal);
+    assert.equal(init.credentials, "omit");
+    assert.equal(init.cache, "no-store");
+    assert.equal(init.referrerPolicy, "no-referrer");
+    assert.deepEqual(Object.keys(init).sort(), ["body", "cache", "credentials", "headers", "method", "redirect", "referrerPolicy", "signal"]);
   }
 });
 

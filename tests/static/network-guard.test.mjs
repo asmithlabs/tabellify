@@ -6,7 +6,8 @@
 //   2. ai-client.js contains an `https://` (or `http://`, `ws://`, `wss://`) address other
 //      than the two base URLs `https://api.anthropic.com/` and `https://api.openai.com/`;
 //   3. ai-client.js does not ask for `redirect: "error"` (so a redirect to another host
-//      fails instead of being followed).
+//      fails instead of being followed), `credentials: "omit"`, `cache: "no-store"` and
+//      `referrerPolicy: "no-referrer"`.
 //
 // Like the other static guards this is a HEURISTIC on text, not a proof: a call built
 // dynamically (globalThis["fe" + "tch"]) is not caught. Review is the second line.
@@ -104,6 +105,14 @@ test("AC7: content/ai-client.js sends with redirect: \"error\" and never another
   const code = stripComments(readFileSync(join(srcDir, NETWORK_FILE), "utf8"), ".js");
   const modes = [...code.matchAll(/\bredirect\s*:\s*(["'`])([^"'`]*)\1/g)].map((m) => m[2]);
   assert.deepEqual(modes, ["error"]);
+});
+
+test("AC7: content/ai-client.js sends without credentials, cache or referrer", () => {
+  const code = stripComments(readFileSync(join(srcDir, NETWORK_FILE), "utf8"), ".js");
+  const member = (name) => [...code.matchAll(new RegExp(`\\b${name}\\s*:\\s*(["'\`])([^"'\`]*)\\1`, "g"))].map((m) => m[2]);
+  assert.deepEqual(member("credentials"), ["omit"]);
+  assert.deepEqual(member("cache"), ["no-store"]);
+  assert.deepEqual(member("referrerPolicy"), ["no-referrer"]);
 });
 
 test("AC7: content/ai-client.js reads no global network or timer function at load", () => {
