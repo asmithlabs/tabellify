@@ -598,19 +598,26 @@ test("AC24: 529 / 5xx / network: retry after 2, 4, 8 s, then mark the paper and 
       { action: "retry", delayMs: 4000 },
       { action: "retry", delayMs: 8000 },
     ], code);
-    assert.deepEqual(plain(M.nextStep({ code }, 3)), { action: "next-paper", reason: "network", detail: code });
+    assert.deepEqual(plain(M.nextStep({ code }, 3)), { action: "next-paper", reason: "network", detail: code, delayMs: 1000 });
   }
   const d = M.nextStep(M.classify("anthropic", resp(529, anthropicError("overloaded_error", "Overloaded"))), 0);
   assert.deepEqual(plain(d), { action: "retry", delayMs: 2000 });
 });
 
 test("AC24: timeout, cut-off output, refusal and bad output mark the paper and go on", () => {
-  assert.deepEqual(plain(M.nextStep({ code: "timeout" }, 0)), { action: "next-paper", reason: "network", detail: "timeout" });
-  assert.deepEqual(plain(M.nextStep({ code: "cut-off" }, 0)), { action: "next-paper", reason: "bad-output", detail: "cut-off", hint: "too-many-columns" });
-  assert.deepEqual(plain(M.nextStep({ code: "refused" }, 0)), { action: "next-paper", reason: "bad-output", detail: "refused" });
-  assert.deepEqual(plain(M.nextStep({ code: "bad-output" }, 0)), { action: "next-paper", reason: "bad-output", detail: "bad-output" });
-  assert.deepEqual(plain(M.nextStep({ code: "too-large" }, 0)), { action: "next-paper", reason: "bad-output", detail: "too-large" });
-  assert.deepEqual(plain(M.nextStep({ code: "something-new" }, 0)), { action: "next-paper", reason: "bad-output", detail: "bad-output" });
+  assert.deepEqual(plain(M.nextStep({ code: "timeout" }, 0)), { action: "next-paper", reason: "network", detail: "timeout", delayMs: 1000 });
+  assert.deepEqual(plain(M.nextStep({ code: "cut-off" }, 0)), { action: "next-paper", reason: "bad-output", detail: "cut-off", hint: "too-many-columns", delayMs: 1000 });
+  assert.deepEqual(plain(M.nextStep({ code: "refused" }, 0)), { action: "next-paper", reason: "bad-output", detail: "refused", delayMs: 1000 });
+  assert.deepEqual(plain(M.nextStep({ code: "bad-output" }, 0)), { action: "next-paper", reason: "bad-output", detail: "bad-output", delayMs: 1000 });
+  assert.deepEqual(plain(M.nextStep({ code: "too-large" }, 0)), { action: "next-paper", reason: "bad-output", detail: "too-large", delayMs: 1000 });
+  assert.deepEqual(plain(M.nextStep({ code: "something-new" }, 0)), { action: "next-paper", reason: "bad-output", detail: "bad-output", delayMs: 1000 });
+  // Every next-paper decision keeps the gap between requests (ADR-0026 §4).
+  for (const code of ["overloaded", "server", "network", "timeout", "cut-off", "refused", "bad-output", "too-large", "x"]) {
+    for (let r = 0; r <= M.RETRY.maxRetries; r++) {
+      const step = M.nextStep({ code, retryAfterSeconds: null }, r);
+      if (step.action === "next-paper") assert.equal(step.delayMs, M.RETRY.minGapMs, `${code} ${r}`);
+    }
+  }
   assert.deepEqual(plain(M.nextStep({ code: "ok" }, 0)), { action: "accept", delayMs: 1000 });
   // The 1 s gap between requests (ADR-0026 §4) is part of the decision, whatever the retries.
   for (let r = 0; r <= 3; r++) assert.equal(M.nextStep({ code: "ok" }, r).delayMs, M.RETRY.minGapMs);

@@ -706,7 +706,8 @@ var TabellifyAiProvider = (() => {
    * @returns {Decision}
    *   accept     — store the paper's suggestions and go on after `delayMs` (the 1 s gap)
    *   retry      — wait `delayMs`, then send the same paper again
-   *   next-paper — mark this paper `error` with `reason` (ADR-0024 list) and go on
+   *   next-paper — mark this paper `error` with `reason` (ADR-0024 list) and go on after
+   *                `delayMs` (the 1 s gap)
    *   stop-run   — mark this paper `error` with `reason`, keep finished papers, stop
    */
   function nextStep(classification, retriesDone = 0) {
@@ -716,7 +717,11 @@ var TabellifyAiProvider = (() => {
     const canRetry = Number.isInteger(retriesDone) && retriesDone >= 0 && retriesDone < RETRY.maxRetries;
     const backoff = () => RETRY.backoffMs[Math.min(retriesDone, RETRY.backoffMs.length - 1)];
     const stop = (reason, detail) => ({ action: "stop-run", reason, detail });
-    const next = (reason, detail, hint) => (hint ? { action: "next-paper", reason, detail, hint } : { action: "next-paper", reason, detail });
+    // A next-paper decision also carries the 1 s gap (ADR-0026 §4): the failed request was
+    // sent, so the next paper's request must still wait minGapMs.
+    const next = (reason, detail, hint) => (hint
+      ? { action: "next-paper", reason, detail, hint, delayMs: RETRY.minGapMs }
+      : { action: "next-paper", reason, detail, delayMs: RETRY.minGapMs });
 
     switch (code) {
       case "ok":
@@ -973,7 +978,7 @@ var TabellifyAiProvider = (() => {
  *   the request failed (`aborted` = the user's Cancel or the tab closing; `too-large` = body
  *   over 1 MB; `not-sent` = the client refused the request before sending it).
  * @typedef {{ action: "accept", delayMs: number } | { action: "retry", delayMs: number } |
- *   { action: "next-paper", reason: string, detail: string, hint?: string } |
+ *   { action: "next-paper", reason: string, detail: string, hint?: string, delayMs: number } |
  *   { action: "stop-run", reason: string, detail: string }} Decision
  * @typedef {{ inputTokens: { low: number, high: number }, outputTokens: { low: number, high: number },
  *   cost: { low: number, high: number, currency: "USD", asOf: string, sourceUrl: string } | null }} Estimate

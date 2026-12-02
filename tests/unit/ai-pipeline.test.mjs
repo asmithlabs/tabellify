@@ -861,7 +861,7 @@ test("AC24 chain: 529 and 5xx back off 2/4/8 s, then the paper is an error 'netw
 test("AC24 chain: the client's timeout -> next-paper 'network' (not retried), storable", async () => {
   const { result, step, saved, env } = await failOnce(() => "hang", { during: (e) => e.timers.fireAll() });
   assert.deepEqual(plain(result), { ok: false, error: "timeout" });
-  assert.deepEqual(plain(step), { action: "next-paper", reason: "network", detail: "timeout" });
+  assert.deepEqual(plain(step), { action: "next-paper", reason: "network", detail: "timeout", delayMs: 1000 });
   assert.equal(saved.ok, true, saved.error);
   assert.equal(env.timers.active.size, 0);
   assert.equal(env.client.pending, 0);
@@ -875,7 +875,7 @@ test("AC24 chain: an answer cut off by the output limit -> bad-output with the '
     const { cls, step, saved, runId } = await failOnce(() => ({ status: 200, body }), { provider });
     assert.equal(cls.code, "cut-off");
     assert.ok(cls.usage.outputTokens > 0, "usage of a cut-off answer is still counted");
-    assert.deepEqual(plain(step), { action: "next-paper", reason: "bad-output", detail: "cut-off", hint: "too-many-columns" });
+    assert.deepEqual(plain(step), { action: "next-paper", reason: "bad-output", detail: "cut-off", hint: "too-many-columns", delayMs: 1000 });
     assert.equal(saved.ok, true, saved.error);
     assert.deepEqual(plain(Runs.findRun(saved.data, runId).usage), plain(cls.usage), "billed tokens of a failed paper are kept");
   }
