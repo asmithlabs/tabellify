@@ -14,6 +14,8 @@
  *     sides with normalizeQuote(), and marks it verified only if it is found on word
  *     boundaries and has at least 3 letters or digits (P1);
  *   - corrects the page when the quote is found on another page;
+ *   - stores a found quote as the paper's OWN text at that place, not the model's string
+ *     (ADR-0024 Amendment 2), so what the user reviews is what the paper says;
  *   - refuses quotes over 1,000 characters (they are not cut) and huge answers (P5);
  *   - copies only the known fields into fresh objects, so keys such as "__proto__" or
  *     "verified": true sent by the model are ignored (P7, "prototype pollution").
@@ -52,9 +54,11 @@
  * @typedef {object} Suggestion  One checked suggestion (ADR-0024 §1, without `id`: the
  *   ai-runs model gives ids when it stores a paper's suggestions).
  * @property {string} tag  The run's tag name, exactly as in the codebook
- * @property {string} quote  The model's quote, trimmed, without invisible format characters
- *   (soft hyphen, zero-width space, bidi marks …; see STRIP_RE), at most 1,000 UTF-16 units.
- *   ZWNJ and ZWJ (U+200C, U+200D) are kept: Persian and Indic text needs them to display right.
+ * @property {string} quote  For a FOUND quote: the paper's own text at the place it was found
+ *   (ADR-0024 Amendment 2; see paperSlice()), white space runs made one space. Otherwise: the
+ *   model's quote, trimmed. Either way without invisible format characters (soft hyphen,
+ *   zero-width space, bidi marks …; see STRIP_RE), at most 1,000 UTF-16 units. ZWNJ and ZWJ
+ *   (U+200C, U+200D) are kept: Persian and Indic text needs them to display right.
  * @property {number | null} pageIndex  0-based page; null when unknown
  * @property {CheckState} checkState  What the quote search found (spec "Text source and pages")
  * @property {boolean} verified  The quote was found in the text that was sent: exactly when
@@ -193,7 +197,11 @@ var TabellifyAiSuggestions = {
    * Steps, in order:
    * 1. Unicode NFKC. "Compatibility" normalisation: it turns ligature characters such as
    *    "ﬁ" (one character) into "fi" (two), a no-break space into a space, full-width
-   *    letters into normal ones, and so on.
+   *    letters into normal ones, superscript digits into digits ("10⁵" becomes "105"), and
+   *    so on. It is applied to one CLUSTER at a time: a character together with the
+   *    combining marks (and Hangul vowel and final jamo) that follow it, which is all NFKC
+   *    ever joins, so the result is the same as for the whole text, and every output
+   *    character can be traced back to the cluster it came from (see normalizeMapped()).
    * 2. The ligatures ﬁ ﬂ ﬀ ﬃ ﬄ are expanded again explicitly (NFKC already does it; this
    *    keeps the rule visible and tested).
    * 3. Every FORMAT character (Unicode category Cf: invisible marks such as the soft hyphen
@@ -217,16 +225,161 @@ var TabellifyAiSuggestions = {
    */
   normalizeQuote(text) {
     if (typeof text !== "string") return "";
-    return text
-      .normalize("NFKC")
-      .replace(/[\uFB00-\uFB04]/g, (c) => this.LIGATURES[c])
-      .replace(/\p{Cf}/gu, "")
-      .replace(/[\u2018\u2019\u201A\u201B\u2032]/g, "'")
-      .replace(/[\u201C\u201D\u201E\u201F]/g, '"')
-      .replace(/[\u2010-\u2015\u2212]/g, "-")
-      .replace(/(\p{L})-\s*(?=\p{L})/gu, "$1")
-      .replace(/\s+/g, " ")
-      .trim();
+    return this.normalizeMapped(text).text;
+  },
+
+  /**
+   * normalizeQuote() plus a MAP from the normalised text back to the input (ADR-0024
+   * Amendment 2). For every UTF-16 unit `k` of the result:
+   *   starts[k], ends[k]  the input range [start, end) the unit came from (a whole cluster,
+   *                       see step 1; the single space of a white-space run maps to the
+   *                       whole run);
+   *   breaks[k]           1 when a hyphen between two letters was removed (step 5) right
+   *                       before this unit, else 0.
+   * check() uses the map to store the paper's OWN characters for a quote it found:
+   * input.slice(starts[at], ends[at + length - 1]).
+   *
+   * One pass over the text, with a small state machine for step 5: a "-" after a letter is
+   * HELD with the white space after it until the next character shows whether it is
+   * removed (a letter follows) or kept (anything else).
+   * @param {string} text
+   * @returns {{ text: string, starts: Int32Array, ends: Int32Array, breaks: Uint8Array }}
+   */
+  normalizeMapped(text) {
+    const LETTER_RE = /\p{L}/u;
+    const SPACE_RE = /\s/;
+    const n = text.length;
+    // Output buffers ("typed arrays": fixed-size arrays of numbers), doubled when full: NFKC
+    // can make a text longer (one "ﬃ" becomes "ffi").
+    let cap = n + 16;
+    let units = new Uint16Array(cap);
+    let starts = new Int32Array(cap);
+    let ends = new Int32Array(cap);
+    let breaks = new Uint8Array(cap);
+    let len = 0;
+    const put = (unit, from, to, brk) => {
+      if (len === cap) {
+        cap *= 2;
+        const grow = (Kind, old) => { const a = new Kind(cap); a.set(old); return a; };
+        units = grow(Uint16Array, units);
+        starts = grow(Int32Array, starts);
+        ends = grow(Int32Array, ends);
+        breaks = grow(Uint8Array, breaks);
+      }
+      units[len] = unit;
+      starts[len] = from;
+      ends[len] = to;
+      breaks[len] = brk;
+      len++;
+    };
+    const isLetter = (cp) => (cp < 0x80 ? (cp | 0x20) >= 0x61 && (cp | 0x20) <= 0x7a : LETTER_RE.test(String.fromCodePoint(cp)));
+    const isSpace = (cp) => cp === 0x20 || (cp >= 0x09 && cp <= 0x0d) || (cp >= 0x80 && SPACE_RE.test(String.fromCodePoint(cp)));
+
+    // State of steps 5 and 6.
+    let prev = -1; // the previous code point after steps 1-4 (white space included)
+    let wsFrom = -1; // input range of a white-space run not yet written
+    let wsTo = -1;
+    let brk = 0; // a hyphen was just removed
+    let held = null; // a "-" after a letter, and the white space after it
+
+    const write = (cp, from, to) => {
+      if (wsFrom >= 0) {
+        if (len > 0) put(0x20, wsFrom, wsTo, 0); // leading white space is dropped
+        wsFrom = -1;
+      }
+      if (cp > 0xffff) {
+        // Outside the Basic Multilingual Plane: two UTF-16 units (a surrogate pair).
+        put(0xd800 + ((cp - 0x10000) >> 10), from, to, brk);
+        put(0xdc00 + ((cp - 0x10000) & 0x3ff), from, to, 0);
+      } else {
+        put(cp, from, to, brk);
+      }
+      brk = 0;
+    };
+    const space = (from, to) => {
+      if (wsFrom < 0) wsFrom = from;
+      wsTo = to;
+    };
+    const step = (cp, from, to) => {
+      if (held) {
+        if (isSpace(cp)) {
+          if (held.wsFrom < 0) held.wsFrom = from;
+          held.wsTo = to;
+          prev = cp;
+          return;
+        }
+        const h = held;
+        held = null;
+        if (isLetter(cp)) {
+          brk = 1; // step 5: the hyphen and the white space after it are removed
+        } else {
+          write(0x2d, h.from, h.to); // kept: write it back, then its white space
+          if (h.wsFrom >= 0) space(h.wsFrom, h.wsTo);
+        }
+      }
+      if (cp === 0x2d && prev >= 0 && isLetter(prev)) {
+        held = { from, to, wsFrom: -1, wsTo: -1 };
+      } else if (isSpace(cp)) {
+        space(from, to);
+      } else {
+        write(cp, from, to);
+      }
+      prev = cp;
+    };
+
+    let i = 0;
+    while (i < n) {
+      const first = text.codePointAt(i);
+      let j = i + (first > 0xffff ? 2 : 1);
+      // Fast path: an ASCII character not followed by a combining mark is its own NFKC
+      // form, and none of steps 2-4 changes it.
+      if (first < 0x80 && (j >= n || text.charCodeAt(j) < 0x300)) {
+        step(first, i, j);
+        i = j;
+        continue;
+      }
+      while (j < n) {
+        const next = text.codePointAt(j);
+        if (next < 0x300 || !this.joinsCluster(next)) break;
+        j += next > 0xffff ? 2 : 1;
+      }
+      for (const ch of text.slice(i, j).normalize("NFKC")) {
+        for (const c of this.foldChar(ch)) step(c.codePointAt(0), i, j);
+      }
+      i = j;
+    }
+    if (held) write(0x2d, held.from, held.to); // a final hyphen is kept; its white space is trailing
+
+    let out = "";
+    for (let a = 0; a < len; a += 8192) out += String.fromCharCode.apply(null, units.subarray(a, Math.min(len, a + 8192)));
+    return { text: out, starts: starts.subarray(0, len), ends: ends.subarray(0, len), breaks: breaks.subarray(0, len) };
+  },
+
+  /**
+   * Whether a code point belongs to the cluster before it for NFKC (step 1 of
+   * normalizeQuote()): a combining mark (\p{M}), or a Hangul vowel or final jamo, which
+   * NFKC joins with the syllable or jamo before it.
+   * @param {number} cp
+   * @returns {boolean}
+   */
+  joinsCluster(cp) {
+    return (cp >= 0x1160 && cp <= 0x11ff) || (cp >= 0xd7b0 && cp <= 0xd7ff) || /\p{M}/u.test(String.fromCodePoint(cp));
+  },
+
+  /**
+   * Steps 2-4 of normalizeQuote() for one character (after NFKC): a ligature becomes its
+   * letters, a format character disappears, curly quotes and dashes fold.
+   * @param {string} ch  one code point
+   * @returns {string}  zero, one or more characters
+   */
+  foldChar(ch) {
+    if (Object.hasOwn(this.LIGATURES, ch)) return this.LIGATURES[ch];
+    const c = ch.codePointAt(0);
+    if (c === 0x2018 || c === 0x2019 || c === 0x201a || c === 0x201b || c === 0x2032) return "'";
+    if (c >= 0x201c && c <= 0x201f) return '"';
+    if ((c >= 0x2010 && c <= 0x2015) || c === 0x2212) return "-";
+    if (/\p{Cf}/u.test(ch)) return "";
+    return ch;
   },
 
   /**
@@ -354,7 +507,11 @@ var TabellifyAiSuggestions = {
       if (clean !== "" && !tagByClean.has(clean)) tagByClean.set(clean, t);
     }
 
-    const pages = paged ? text.map((p) => this.normalizeQuote(p)) : [this.normalizeQuote(text)];
+    // Each page normalised WITH its map back to the text that was sent, so a quote that is
+    // found can be stored as the paper's own characters (paperSlice()).
+    const sources = paged ? text : [text];
+    const mapped = sources.map((p) => this.normalizeMapped(p));
+    const pages = mapped.map((m) => m.text);
     const knownPageCount = paged ? text.length : pageCount;
     // The search budget for this call (see LIMITS.searchWork). Text that normalising made
     // longer than the cap is not searched at all.
@@ -403,6 +560,9 @@ var TabellifyAiSuggestions = {
       if (byKey.has(key)) { counts.duplicate++; continue; }
 
       let pageIndex = named;
+      // The quote that is stored: the model's (cleaned) quote, unless the quote is found, in
+      // which case it is the paper's own text at that place (ADR-0024 Amendment 2).
+      let stored = quote;
       /** @type {CheckState} */
       let checkState;
       if (this.wordCharCount(normQuote) < this.LIMITS.quoteMinWordChars) {
@@ -414,22 +574,32 @@ var TabellifyAiSuggestions = {
         checkState = "not-checked";
         counts.notChecked++;
       } else {
-        let found = false;
+        /** @type {{ page: number, at: number } | null} */
+        let hit;
         if (paged) {
-          const at = this.findPage(pages, normQuote, named, budget, pageCounts);
-          found = at !== null;
-          if (found && named !== null && at !== named) counts.pageCorrected++;
-          // Not found: keep the model's (valid) page so the user can look; it is unverified.
-          if (found) pageIndex = at;
+          hit = this.locate(pages, normQuote, named, budget, pageCounts, mapped);
         } else {
-          found = this.containsWords(pages[0], normQuote, budget, this.countsFor(pages, 0, pageCounts, budget));
+          const at = this.findWords(pages[0], normQuote, budget, this.countsFor(pages, 0, pageCounts, budget), mapped[0]);
+          hit = at === -1 ? null : { page: 0, at };
         }
-        if (found) checkState = paged ? "found" : "found-page-unchecked";
-        // A search cut short by the budget is "not checked", not "not found".
-        else if (budget.exhausted) {
+        const slice = hit ? this.paperSlice(sources[hit.page], mapped[hit.page], hit.at, normQuote.length) : null;
+        // 3.3 applies to what is stored: a paper slice over 1,000 characters is refused.
+        if (slice !== null && slice.length > this.LIMITS.quoteChars) { counts.quoteTooLong++; continue; }
+        if (slice !== null) {
+          stored = slice;
+          checkState = paged ? "found" : "found-page-unchecked";
+          if (paged) {
+            if (named !== null && hit.page !== named) counts.pageCorrected++;
+            pageIndex = hit.page;
+          }
+          // Not found: keep the model's (valid) page so the user can look; it is unverified.
+        } else if (!hit && budget.exhausted) {
+          // A search cut short by the budget is "not checked", not "not found".
           checkState = "not-checked";
           counts.notChecked++;
         } else {
+          // Not in the text, or found but the paper's text there cannot be stored (see
+          // paperSlice()): not found.
           checkState = "not-found";
           counts.unverified++;
         }
@@ -437,7 +607,7 @@ var TabellifyAiSuggestions = {
 
       byKey.set(key, {
         tag,
-        quote,
+        quote: stored,
         pageIndex,
         checkState,
         verified: checkState.startsWith("found"),
@@ -517,22 +687,76 @@ var TabellifyAiSuggestions = {
    * @returns {number | null}
    */
   findPage(pages, normQuote, named, budget = null, counts = null) {
+    return this.locate(pages, normQuote, named, budget, counts)?.page ?? null;
+  },
+
+  /**
+   * findPage(), and WHERE on the page the quote starts (an index into the normalised page).
+   * With `maps` (normalizeMapped() of each page), a match must also start and end on
+   * cluster edges (see findWords()).
+   * @param {string[]} pages
+   * @param {string} normQuote
+   * @param {number | null} named
+   * @param {{ left: number, exhausted: boolean } | null} [budget]
+   * @param {Array<Map<number, number> | null> | null} [counts]
+   * @param {Array<{ starts: Int32Array, ends: Int32Array, breaks: Uint8Array }> | null} [maps]
+   * @returns {{ page: number, at: number } | null}
+   */
+  locate(pages, normQuote, named, budget = null, counts = null, maps = null) {
     // The budget is checked BEFORE a page's character counts are made (and charged): once
     // it is used up, no further page is counted or searched, not even the second page of
     // the same nearest-first step (named - d, then named + d).
-    const has = (i) => !budget?.exhausted &&
-      this.containsWords(pages[i], normQuote, budget, this.countsFor(pages, i, counts, budget));
+    const find = (i) => {
+      if (budget?.exhausted) return null;
+      const at = this.findWords(pages[i], normQuote, budget, this.countsFor(pages, i, counts, budget), maps ? maps[i] : null);
+      return at === -1 ? null : { page: i, at };
+    };
     if (named === null) {
-      for (let i = 0; i < pages.length && !budget?.exhausted; i++) if (has(i)) return i;
+      for (let i = 0; i < pages.length && !budget?.exhausted; i++) {
+        const hit = find(i);
+        if (hit) return hit;
+      }
       return null;
     }
-    if (has(named)) return named;
+    const first = find(named);
+    if (first) return first;
     for (let d = 1; d < pages.length && !budget?.exhausted; d++) {
-      if (named - d >= 0 && has(named - d)) return named - d;
-      if (named + d < pages.length && has(named + d)) return named + d;
+      const before = named - d >= 0 ? find(named - d) : null;
+      if (before) return before;
+      const after = named + d < pages.length ? find(named + d) : null;
+      if (after) return after;
       if (named - d < 0 && named + d >= pages.length) break;
     }
     return null;
+  },
+
+  /**
+   * The quote to store for a match: the text that was SENT at that place, in its own
+   * characters (ADR-0024 Amendment 2), so what the user sees is what the paper says, not the
+   * model's version of it ("10⁵" in the answer, "105" in the paper: "105" is stored).
+   * The slice runs from the input start of the match's first unit to the input end of its
+   * last unit (normalizeMapped()). It is then tidied for display only: invisible format
+   * characters are removed (STRIP_RE, as for the model's quote) and every run of white space
+   * becomes one space, so a line break in the paper ("hospital-\nization") is stored as
+   * "hospital- ization"; every other character is the paper's.
+   * null ("cannot be stored"; the caller counts the quote as not found) when the slice is
+   * empty, has a forbidden character (FORBIDDEN_CHARS_RE), or has fewer than
+   * LIMITS.quoteMinWordChars letters or digits. The 1,000-character limit is the caller's.
+   * @param {string} source  the page (or whole text) as sent
+   * @param {{ starts: Int32Array, ends: Int32Array }} map  normalizeMapped(source)
+   * @param {number} at  where the match starts in the normalised text
+   * @param {number} length  the normalised quote's length (UTF-16 units)
+   * @returns {string | null}
+   */
+  paperSlice(source, map, at, length) {
+    if (length <= 0 || at < 0 || at + length > map.starts.length) return null;
+    const clean = source.slice(map.starts[at], map.ends[at + length - 1])
+      .replace(this.STRIP_RE, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (clean === "" || this.FORBIDDEN_CHARS_RE.test(clean)) return null;
+    if (this.wordCharCount(this.normalizeQuote(clean)) < this.LIMITS.quoteMinWordChars) return null;
+    return clean;
   },
 
   /**
@@ -622,7 +846,24 @@ var TabellifyAiSuggestions = {
    * @returns {boolean}
    */
   containsWords(text, quote, budget = null, counts = null) {
-    if (quote === "" || budget?.exhausted) return false;
+    return this.findWords(text, quote, budget, counts) !== -1;
+  },
+
+  /**
+   * containsWords(), returning WHERE the first match starts (-1: none). With `map`
+   * (normalizeMapped() of the text), a match must also start and end on the edge of a
+   * cluster: a match that begins or ends inside the letters one input character became
+   * ("3" out of "⅓", which NFKC makes "1⁄3") has no exact place in the paper's own text,
+   * so it does not count.
+   * @param {string} text
+   * @param {string} quote
+   * @param {{ left: number, exhausted: boolean } | null} [budget]
+   * @param {Map<number, number> | null} [counts]
+   * @param {{ starts: Int32Array } | null} [map]
+   * @returns {number}
+   */
+  findWords(text, quote, budget = null, counts = null, map = null) {
+    if (quote === "" || budget?.exhausted) return -1;
     // First and last CHARACTER (a code point: an emoji or a rare letter is two UTF-16 units).
     const checkBefore = this.IN_WORD_RE.test(String.fromCodePoint(quote.codePointAt(0)));
     const checkAfter = this.IN_WORD_RE.test([...quote.slice(-2)].pop());
@@ -637,14 +878,14 @@ var TabellifyAiSuggestions = {
       const last = anchor.charCodeAt(anchor.length - 1);
       const edges = (charCounts.get(first) ?? 0) + (last === first ? 0 : charCounts.get(last) ?? 0);
       if (this.charge(budget, text.length + anchor.length * edges + (counts ? 0 : text.length * this.SEARCH_COUNT_COST))) {
-        return false;
+        return -1;
       }
     }
     let from = 0;
     for (;;) {
       const at = text.indexOf(anchor, from);
-      if (at === -1) return false;
-      if (budget && this.charge(budget, this.SEARCH_STEP_COST + quote.length * this.SEARCH_COMPARE_COST)) return false;
+      if (at === -1) return -1;
+      if (budget && this.charge(budget, this.SEARCH_STEP_COST + quote.length * this.SEARCH_COMPARE_COST)) return -1;
       // slice + === rather than startsWith(): engines compare two strings as one block of
       // memory, which is many times faster on long quotes.
       if (anchor !== quote && text.slice(at, at + quote.length) !== quote) {
@@ -652,11 +893,28 @@ var TabellifyAiSuggestions = {
         continue;
       }
       const end = at + quote.length;
+      if (map && !this.onClusterEdges(map, at, end)) {
+        from = at + 1;
+        continue;
+      }
       const badBefore = checkBefore && at > 0 && this.inWordNeighbour([...text.slice(Math.max(0, at - 2), at)].pop());
       const badAfter = !badBefore && checkAfter && end < text.length && this.inWordNeighbour(String.fromCodePoint(text.codePointAt(end)));
-      if (!badBefore && !badAfter) return true;
+      if (!badBefore && !badAfter) return at;
       from = at + 1;
     }
+  },
+
+  /**
+   * Whether [at, end) of a normalised text starts and ends on cluster edges: two
+   * neighbouring units with the same input start came from the same cluster.
+   * @param {{ starts: Int32Array }} map
+   * @param {number} at
+   * @param {number} end
+   * @returns {boolean}
+   */
+  onClusterEdges(map, at, end) {
+    const { starts } = map;
+    return (at === 0 || starts[at] !== starts[at - 1]) && (end >= starts.length || starts[end] !== starts[end - 1]);
   },
 
   /**

@@ -427,9 +427,20 @@ test("check: a quote with a control character or a bidi embedding, override or i
 
 test("check: invisible format characters are removed from the stored quote; ZWNJ and ZWJ are kept", () => {
   const text = ["The heat index was computed from daily data."];
+  // Found: the paper's own text is stored, so the model's invisible marks are gone with it.
   const r = run([{ tag: "Heat index", quote: "\uFEFFThe heat\u200B in\u00ADdex\u2060 was\u200C com\u200Dputed", page: 1 }], text);
-  assert.equal(r.suggestions[0].quote, "The heat index was\u200C com\u200Dputed");
+  assert.equal(r.suggestions[0].quote, "The heat index was computed");
   assert.equal(r.suggestions[0].verified, true);
+  // Not found: the model's quote is stored, cleaned; ZWNJ and ZWJ stay.
+  const nf = run([{ tag: "Heat index", quote: "\uFEFFThe cold\u200B in\u00ADdex\u2060 was\u200C com\u200Dputed", page: 1 }], text);
+  assert.equal(nf.suggestions[0].verified, false);
+  assert.equal(nf.suggestions[0].quote, "The cold index was\u200C com\u200Dputed");
+  // In the paper's text, invisible format characters are removed from the stored slice, and
+  // ZWNJ and ZWJ are kept.
+  const paper = run([{ tag: "Heat index", quote: "The heat index was computed", page: 1 }],
+    ["The heat\u200B in\u00ADdex was\u200C com\u200Dputed\uFEFF daily."]);
+  assert.equal(paper.suggestions[0].verified, true);
+  assert.equal(paper.suggestions[0].quote, "The heat index was\u200C com\u200Dputed");
   // Bidi marks, invisible operators, tag characters and Arabic number signs are removed, not refused.
   for (const mark of ["\u200E", "\u200F", "\u061C", "\u2062", "\u{E0041}", "\u0600"]) {
     const m = run([{ tag: "Heat index", quote: `The heat ${mark}index was computed`, page: 1 }], text);
@@ -458,9 +469,11 @@ test("AC19: check merges exact duplicates (same tag, same normalised quote) into
     { tag: "Temperature", quote: "The heat index was computed", page: 2 },
     { tag: "Heat index", quote: "the heat index was computed", page: 3 },
   ], PAGES);
+  // Merged by the MODEL's normalised quote; each kept one stores the paper's text where it
+  // was found (page 2 breaks "in-\ndex" over a line: the line break is stored as a space).
   assert.deepEqual(plain(r.suggestions.map((s) => [s.tag, s.quote, s.pageIndex])), [
-    ["Heat index", "The heat index was computed", 1],
-    ["Temperature", "The heat index was computed", 1],
+    ["Heat index", "The heat in- dex was computed", 1],
+    ["Temperature", "The heat in- dex was computed", 1],
     ["Heat index", "the heat index was computed", 2],
   ]);
   assert.equal(r.counts.duplicate, 1);
@@ -852,4 +865,90 @@ test("check: a quote with a lone surrogate is refused as invalid; a correct surr
   const ok = run([{ tag: "Heat index", quote: "The heat index \u{1F321} was computed", page: 1 }], text);
   assert.equal(ok.counts.invalid, 0);
   assert.equal(ok.suggestions[0].verified, true);
+});
+
+// ---------------------------------------------------------------------------------------
+// The stored quote is the paper's own text (ADR-0024 Amendment 2)
+// ---------------------------------------------------------------------------------------
+
+test("normalizeQuote: one pass with a map gives the same result as the step-by-step rules", () => {
+  // The rules of ADR-0024 §3.3 written as the chain of whole-text replacements they describe.
+  const lig = plain(A.LIGATURES);
+  const reference = (t) => t.normalize("NFKC").replace(/[ﬀ-ﬄ]/g, (c) => lig[c]).replace(/\p{Cf}/gu, "")
+    .replace(/[‘’‚‛′]/g, "'").replace(/[“”„‟]/g, '"')
+    .replace(/[‐-―−]/g, "-").replace(/(\p{L})-\s*(?=\p{L})/gu, "$1").replace(/\s+/g, " ").trim();
+  const pieces = ["a", "Z", "1", "-", " ", "\n", "­", "​", "ﬁ", "‐", "−", "“", "’",
+    "é", "́", "̣", "ᄀ", "ᅡ", "ᆨ", "가", " ", "⁵", "½", "ﷺ",
+    "\u{1D400}", "\u{1F600}", "େ", "ା", "Å", "Ａ", "‏", "क", "ि"];
+  let seed = 11;
+  const next = () => (seed = (seed * 16807) % 2147483647);
+  for (let k = 0; k < 5000; k++) {
+    let t = "";
+    for (let i = next() % 12; i >= 0; i--) t += pieces[next() % pieces.length];
+    assert.equal(A.normalizeQuote(t), reference(t), JSON.stringify(t));
+  }
+  for (const t of PAGES) assert.equal(A.normalizeQuote(t), reference(t));
+});
+
+test("normalizeMapped: every normalised unit maps back to the input it came from", () => {
+  const input = "Signiﬁcant  hospital-\nization, “heat” n = 10⁵.";
+  const m = A.normalizeMapped(input);
+  assert.equal(m.text, "Significant hospitalization, \"heat\" n = 105.");
+  const at = (s) => m.text.indexOf(s);
+  const back = (s) => input.slice(m.starts[at(s)], m.ends[at(s) + s.length - 1]);
+  assert.equal(back("Significant"), "Signiﬁcant");
+  assert.equal(back("hospitalization"), "hospital-\nization");
+  assert.equal(back("\"heat\""), "“heat”");
+  assert.equal(back("105"), "10⁵");
+  assert.equal(back("Significant hospitalization"), "Signiﬁcant  hospital-\nization");
+});
+
+test("check (Amendment 2): a found quote is stored as the paper's text, not the model's", () => {
+  const ask = (quote, text) => run([{ tag: "Heat index", quote, page: 1 }], text).suggestions[0];
+  // NFKC makes a superscript a digit: "10⁵" verifies against "105", and "105" is stored.
+  const sup = ask("n = 10⁵ participants were enrolled", ["In all, n = 105 participants were enrolled."]);
+  assert.equal(sup.verified, true);
+  assert.equal(sup.quote, "n = 105 participants were enrolled");
+  // And the other way round: the paper's superscript is kept.
+  assert.equal(ask("n = 105 participants", ["n = 10⁵ participants"]).quote, "n = 10⁵ participants");
+  // Ligature, curly quotes, a soft hyphen (invisible: removed, as from any stored quote).
+  assert.equal(ask("a significant effect", ["We saw a signiﬁcant effect."]).quote, "a signiﬁcant effect");
+  assert.equal(ask("the \"heat wave\" days", ["On the “heat wave” days."]).quote, "the “heat wave” days");
+  assert.equal(ask("relative humidity at", ["relative humid­ity at the station"]).quote, "relative humidity at");
+  assert.equal(ask("the 1990-2000 period", ["the 1990–2000 period"]).quote, "the 1990–2000 period");
+  // A line-break hyphen: the hyphen stays, the line break (any run of white space) is one space.
+  const lb = run([{ tag: "Hospitalization", quote: "Hospital admissions rose", page: 2 }], PAGES).suggestions[0];
+  assert.equal(lb.verified, true);
+  assert.equal(lb.quote, "Hospital admis- sions rose");
+  // Whole-text mode stores the paper's text too.
+  const whole = run([{ tag: "Heat index", quote: "n = 10⁵ participants", page: 1 }], "x\nn = 105 participants\ny").suggestions[0];
+  assert.equal(whole.checkState, "found-page-unchecked");
+  assert.equal(whole.quote, "n = 105 participants");
+  // Not found, too short, not checked: the model's quote is kept.
+  assert.equal(ask("n = 10⁵ patients", ["n = 105 participants"]).quote, "n = 10⁵ patients");
+  assert.equal(ask("x²", ["x2"]).quote, "x²");
+});
+
+test("check (Amendment 2): a match with no exact place in the paper's text is not found", () => {
+  const ask = (quote, text) => run([{ tag: "Heat index", quote, page: 1 }], text);
+  // "⅓" becomes "1⁄3": a quote starting at its "3" starts inside one paper character.
+  const third = ask("3 of the patients", ["About ⅓ of the patients."]);
+  assert.equal(third.suggestions[0].checkState, "not-found");
+  assert.equal(third.counts.unverified, 1);
+  // A bidi embedding in the paper is ignored when comparing, but cannot be stored.
+  const bidi = ask("The heat index was computed", ["The heat ‪index‬ was computed."]);
+  assert.equal(bidi.suggestions[0].checkState, "not-found");
+  assert.equal(bidi.suggestions[0].quote, "The heat index was computed");
+});
+
+test("check (Amendment 2): the 1,000-character limit applies to the stored paper text", () => {
+  // Precomposed "é" in the quote (600 units), "e" + combining acute in the paper (1,200).
+  const quote = "é".repeat(600);
+  const r = run([{ tag: "Heat index", quote, page: 1 }], [`x ${"é".repeat(600)} y`]);
+  assert.equal(r.counts.quoteTooLong, 1);
+  assert.equal(r.suggestions.length, 0);
+  // The same paper text, composed: stored.
+  const ok = run([{ tag: "Heat index", quote, page: 1 }], [`x ${quote} y`]);
+  assert.equal(ok.suggestions[0].verified, true);
+  assert.equal(ok.suggestions[0].quote, quote);
 });
