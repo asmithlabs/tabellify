@@ -425,7 +425,8 @@ var TabellifyAiRuns = {
    */
   migrate(data) {
     if (data.schemaVersion !== this.SCHEMA_VERSION) {
-      throw new Error(`no migration from schemaVersion ${data.schemaVersion}`);
+      // A fixed message (no value from the file): error texts can reach Debug Output.
+      throw new Error("no migration from this schemaVersion");
     }
     return {
       schemaVersion: this.SCHEMA_VERSION,

@@ -127,8 +127,9 @@ var TabellifyAiRunsStore = {
    * - `{ status: "conflict", path, reason }`: nothing written; the caller should reload.
    *   Also used when the file on disk has become unreadable, too large or invalid, or was
    *   made by a newer Tabellify, so such a file is never overwritten.
-   * - `{ status: "error", path, error, limit? }`: the data is invalid or too large, or the
-   *   write failed; the file on disk is unchanged.
+   * - `{ status: "error", path, error, reason?, limit? }`: the data is invalid (`reason`:
+   *   what validate() found wrong, naming the field) or too large, or the write failed; the
+   *   file on disk is unchanged.
    * @param {AiRunsFs} fs
    * @param {string} dir
    * @param {{ nextId: number, hints: Record<string, string>, runs: object[] }} data
@@ -164,7 +165,9 @@ var TabellifyAiRunsStore = {
       runs: data?.runs,
     };
     const check = TabellifyAiRuns.validate(next);
-    if (!check.ok) return { status: "error", path, error: new Error(`refusing to save invalid data: ${check.reason}`) };
+    // Fixed error messages (no value from the data): error texts can reach Debug Output.
+    // The validate() reason (field names only) is returned beside the error.
+    if (!check.ok) return { status: "error", path, reason: check.reason, error: new Error("refusing to save invalid data") };
     const clean = TabellifyAiRuns.migrate(next);
     const size = TabellifyAiRuns.checkFileSize(clean);
     if (!size.ok) return { status: "error", path, error: new Error("refusing to save: the file would be too large"), limit: size.error };
