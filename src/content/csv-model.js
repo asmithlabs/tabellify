@@ -33,6 +33,13 @@
  * spreadsheet sorts and filters a column, and extra rows would break that. Without the
  * column the file is exactly what 0.2.0 writes.
  *
+ * Feature 010b (ADR-0024 §5, spec Q11, AC23): an opt-in option "Include accepted AI
+ * suggestions" (off by default). When it is on, a tag cell that has NO real tag but has an
+ * accepted AI suggestion is written as "AI" (never "1"), so a reader of the file can tell
+ * the two apart. Real tags always win. k and M stay the real-tag counts: an AI cell never
+ * changes them or the stats. With the option off or absent, the file is byte-identical to
+ * what 0.3.0 writes.
+ *
  * Classic script (no import/export): workspace.xhtml loads it with <script>, and its one
  * global, TabellifyCsv, is then visible to workspace.js. Never changes its inputs.
  */
@@ -54,6 +61,9 @@ var TabellifyCsv = {
 
   /** Between two places of one paper in the Subcollection cell (Feature 011). */
   PLACE_SEPARATOR: "; ",
+
+  /** The text of a cell with an accepted AI suggestion but no real tag (Feature 010b). */
+  AI_CELL: "AI",
 
   /** Longest suggested file name (characters, without the date and ".csv"). */
   MAX_FILE_BASE: 80,
@@ -120,6 +130,38 @@ var TabellifyCsv = {
   },
 
   /**
+   * The tag names with an accepted AI suggestion for one paper, or null when the option is
+   * off or the paper has none (Feature 010b). Duck-typed (`.get`), not `instanceof Map`:
+   * a Map made in another JavaScript "realm" (another window, or the Node test sandbox)
+   * fails `instanceof Map` here, but still has `.get`.
+   * @param {CsvOptions | undefined} options
+   * @param {{ id?: unknown }} paper
+   * @returns {Set<string> | null}
+   */
+  aiTagsFor(options, paper) {
+    if (options?.includeAi !== true) return null;
+    const cells = options.aiCells;
+    if (!cells || typeof cells.get !== "function") return null;
+    const tags = cells.get(paper?.id);
+    if (!tags || typeof tags[Symbol.iterator] !== "function" || typeof tags === "string") return null;
+    return new Set(Array.from(tags, (t) => this.str(t)));
+  },
+
+  /**
+   * Options of an export. Every field is optional; `{}` or no options at all give exactly
+   * the file Tabellify wrote before Feature 010b.
+   * @typedef {object} CsvOptions
+   * @property {boolean} [includeAi]  "Include accepted AI suggestions" (default false). Only
+   *   the value `true` turns it on.
+   * @property {Map<unknown, Iterable<string>>} [aiCells]  The accepted AI cells: key = a
+   *   paper's `id` (the same `id` as in `view.papers[i].id`, i.e. the Zotero item ID the
+   *   table rows carry), value = the tag names (a Set or an array) that paper has an
+   *   accepted suggestion for. Tag names are compared exactly with the column's tag text
+   *   (same as `present`), so the caller passes them in the codebook's form. Tags that are
+   *   not a column, and ids that are not a row, are ignored.
+   */
+
+  /**
    * The rows of the file, cells still unescaped (toCsv quotes them).
    * @param {{ groups?: Array<{ id: string, name?: string, tags?: string[], ungrouped?: boolean, run?: number }>,
    *   papers?: Array<{ title?: string, untitled?: boolean, count?: number, total?: number,
@@ -128,9 +170,10 @@ var TabellifyCsv = {
    *   (workspace.js tableGroups / tableRows / tableCounting / the Subcollection column)
    * @param {{ title: string, untitled: string, k: string, m: string, subcollection?: string }} labels
    *   Fluent texts
+   * @param {CsvOptions} [options]  Feature 010b: accepted AI cells (off by default)
    * @returns {string[][]}
    */
-  rows(view, labels) {
+  rows(view, labels, options) {
     const groups = view?.groups ?? [];
     const papers = view?.papers ?? [];
     const counting = view?.counting === true;
@@ -157,10 +200,14 @@ var TabellifyCsv = {
     out.push(tagRow);
     for (const paper of papers) {
       const present = new Set((paper.groups ?? []).flatMap((g) => g.present ?? []));
+      // F010b: null unless the option is on, so the cells below are then exactly as before.
+      const ai = this.aiTagsFor(options, paper);
+      // Real tags win: "1"; else an accepted AI suggestion: "AI"; else empty.
+      const cell = (tag) => (present.has(tag) ? "1" : ai?.has(tag) ? this.AI_CELL : "");
       out.push([
         paper.untitled ? this.str(labels?.untitled) : this.str(paper.title),
         ...(places ? [placeCell(paper)] : []),
-        ...columns.map((c) => (present.has(c.tag) ? "1" : "")),
+        ...columns.map((c) => cell(c.tag)),
         counting ? this.number(paper.count) : "",
         counting ? this.number(paper.total) : "",
       ]);
@@ -192,13 +239,15 @@ var TabellifyCsv = {
    * `groups` counts the real groups with columns (ungrouped runs are not groups).
    * @param {Parameters<typeof TabellifyCsv.rows>[0]} view
    * @param {Parameters<typeof TabellifyCsv.rows>[1]} labels
+   * @param {CsvOptions} [options]  Feature 010b: accepted AI cells. They change cell text
+   *   only: k, M and `stats` count real tags only (ADR-0024 §5).
    * @returns {{ text: string, stats: { papers: number, tagColumns: number, groups: number, headerRows: number } }}
    */
-  build(view, labels) {
+  build(view, labels, options) {
     const groups = view?.groups ?? [];
     const headerRows = this.headerRowCount(groups);
     return {
-      text: this.toCsv(this.rows(view, labels)),
+      text: this.toCsv(this.rows(view, labels, options)),
       stats: {
         papers: (view?.papers ?? []).length,
         tagColumns: groups.reduce((sum, g) => sum + (g.tags ?? []).length, 0),
