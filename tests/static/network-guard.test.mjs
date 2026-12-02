@@ -4,11 +4,13 @@
 // only to the two AI providers. This test fails if:
 //   1. any other file under src/ (comments removed) uses a network API or a way to reach one:
 //      `fetch(`, the name `fetch` as a value (`f = window.fetch`, `fetch.call(…)`,
-//      `{ fetch }`), `["fetch"]` / `["HTTP"]` bracket access, `XMLHttpRequest`,
-//      `Zotero.HTTP.`, `WebSocket`, `EventSource`, `sendBeacon`, `Services.io.newChannel`,
-//      `NetUtil.asyncFetch`. The one form allowed outside ai-client.js is handing the
-//      window's fetch to the client: `fetch: <win>.fetch.bind(<win>)` (an object key
-//      `fetch:` is not a use either);
+//      `{ fetch }`), a `fetch:` key or destructuring rename (`{ fetch: f } = win`),
+//      `["fetch"]` / `["HTTP"]` bracket access, `XMLHttpRequest`, `Zotero.HTTP` (also
+//      `const { HTTP } = Zotero`), `WebSocket`, `EventSource`, `sendBeacon`,
+//      `Services.io.newChannel`, `NetUtil.asyncFetch`, or opening a web page
+//      (`window.open(`, `launchURL`, `openURL`). Allowed: `fetch: null`, and handing the
+//      window's fetch to the client, `fetch: <win>.fetch.bind(<win>)`, ONLY in a file listed
+//      in HANDOVER_FILES (the run controller's wiring file, once it exists);
 //   2. any file under src/ (comments removed) names an `http(s)://` or `ws(s)://` address
 //      that is not in URL_ALLOWLIST for that file (XML namespace names are allowed
 //      everywhere: they are identifiers, never fetched);
@@ -43,7 +45,10 @@ const ALLOWED_URLS = ["https://api.anthropic.com/", "https://api.openai.com/"];
 export const NETWORK_PATTERNS = [
   { name: "fetch(", re: /(?<![\w$])fetch\s*\(/ },
   { name: "XMLHttpRequest", re: /\bXMLHttpRequest\b/ },
-  { name: "Zotero.HTTP.", re: /\bZotero\s*\.\s*HTTP\s*\./ },
+  { name: "Zotero.HTTP", re: /\bZotero\s*\??\.\s*HTTP\b/ },
+  { name: "{ HTTP } = Zotero", re: /\{[^{}]*\bHTTP\b[^{}]*\}\s*=\s*Zotero\b/ },
+  { name: "window.open(", re: /\b(?:window|win|[\w$]*Window|globalThis|self|top|parent|opener)\s*\??\.\s*open\s*\(/ },
+  { name: "launchURL / openURL", re: /\b(?:launchURL|openURL)\b/ },
   { name: "WebSocket", re: /\bWebSocket\b/ },
   { name: "EventSource", re: /\bEventSource\b/ },
   { name: "sendBeacon", re: /\bsendBeacon\b/ },
@@ -52,20 +57,34 @@ export const NETWORK_PATTERNS = [
   { name: '["fetch"] / ["HTTP"]', re: /\[\s*(["'`])(?:fetch|HTTP|XMLHttpRequest|WebSocket|EventSource|sendBeacon)\1\s*\]/ },
   {
     // The name `fetch` used as a value: aliasing (`const f = window.fetch`), passing it on
-    // (`run(fetch)`), `fetch.call(…)` / `fetch.apply(…)`, `{ fetch }` shorthand. Not caught
-    // here: an object KEY `fetch:` and the one allowed hand-over to the client,
-    // `fetch: win.fetch.bind(win)` (removed before this pattern runs, see findNetworkCalls).
+    // (`run(fetch)`), `fetch.call(…)` / `fetch.apply(…)`, `{ fetch }` shorthand. A `fetch:`
+    // key is the next pattern's job.
     name: "fetch reference",
     // (A "-" next to it means an ID such as "tabellify-fetch-label", not code.)
     re: /(?<![\w$-])fetch(?![\w$-]|\s*\(|\s*:)/,
   },
+  {
+    // A `fetch:` key: `{ fetch: f } = win` (a renamed copy), `{ fetch: win.fetch }`,
+    // `{ "fetch": … }`. Removed before this runs (see findNetworkCalls): `fetch: null`, and
+    // the hand-over `fetch: win.fetch.bind(win)` in a HANDOVER_FILES file.
+    name: "fetch: key",
+    re: /(?:(?<![\w$-])fetch|(["'`])fetch\1)\s*:/,
+  },
 ];
 
 /**
- * The one way code outside NETWORK_FILE may name the window's fetch: handing it to
- * TabellifyAiClient.create() as `fetch: win.fetch.bind(win)` (the same object both times).
+ * Files (relative to src/, "/" separators) that may hand the window's fetch to
+ * TabellifyAiClient.create() as `fetch: win.fetch.bind(win)`. Empty until the run
+ * controller's wiring lands; that task adds its one file here, in review.
+ * @type {ReadonlySet<string>}
  */
-const ALLOWED_FETCH_HANDOVER = /\bfetch\s*:\s*([\w$]+)\s*\.\s*fetch\s*\.\s*bind\s*\(\s*\1\s*\)/g;
+export const HANDOVER_FILES = new Set([]);
+
+/** The hand-over itself: `fetch: win.fetch.bind(win)` (the same object both times). */
+const ALLOWED_FETCH_HANDOVER = /(?<![\w$-])fetch\s*:\s*([\w$]+)\s*\.\s*fetch\s*\.\s*bind\s*\(\s*\1\s*\)/g;
+
+/** `fetch: null` (an empty dependency, e.g. in a test double or a default). */
+const FETCH_NULL = /(?<![\w$-])fetch\s*:\s*null\b/g;
 
 /** XML namespace names: identifiers that look like web addresses but are never fetched. */
 const NAMESPACE_URLS = ["http://www.w3.org/1999/xhtml", "http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"];
@@ -102,12 +121,18 @@ const rel = (file) => relative(srcDir, file).split(sep).join("/");
 
 /**
  * @param {string} code  Text with comments already removed
+ * @param {string} [relPath]  the file's path under src/ ("/" separators): the hand-over is
+ *   allowed only when it is in `handoverFiles`
+ * @param {ReadonlySet<string>} [handoverFiles]  defaults to HANDOVER_FILES (the self-test
+ *   passes its own set, to prove the allowlist works while the real one is empty)
  * @returns {Array<{ line: number, pattern: string, text: string }>}
  */
-export function findNetworkCalls(code) {
+export function findNetworkCalls(code, relPath = "", handoverFiles = HANDOVER_FILES) {
   const hits = [];
+  const handoverAllowed = handoverFiles.has(relPath);
   code.split("\n").forEach((text, i) => {
-    const line = text.replace(ALLOWED_FETCH_HANDOVER, "");
+    let line = text.replace(FETCH_NULL, "");
+    if (handoverAllowed) line = line.replace(ALLOWED_FETCH_HANDOVER, "");
     for (const { name, re } of NETWORK_PATTERNS) {
       if (re.test(line)) hits.push({ line: i + 1, pattern: name, text: text.trim() });
     }
@@ -155,7 +180,7 @@ test("AC7: only content/ai-client.js uses a network API (fetch, XHR, Zotero.HTTP
   for (const file of files) {
     if (rel(file) === NETWORK_FILE) continue;
     const code = stripComments(readFileSync(file, "utf8"), extname(file));
-    for (const hit of findNetworkCalls(code)) violations.push(`src/${rel(file)}:${hit.line} [${hit.pattern}] ${hit.text}`);
+    for (const hit of findNetworkCalls(code, rel(file))) violations.push(`src/${rel(file)}:${hit.line} [${hit.pattern}] ${hit.text}`);
   }
   assert.deepEqual(violations, [], `network calls outside ${NETWORK_FILE}:\n${violations.join("\n")}`);
 });
@@ -182,8 +207,9 @@ test("AC7: content/ai-client.js exists and makes its one fetch call (not vacuous
   const fetches = findNetworkCalls(code).filter((h) => h.pattern === "fetch(");
   assert.equal(fetches.length, 1, `expected exactly one fetch( call, found ${fetches.length}`);
   // Even the network file uses neither XHR nor Zotero.HTTP nor any other network API
-  // (ADR-0021 option C rejected); it may name its injected `fetch` as a value.
-  assert.deepEqual(findNetworkCalls(code).filter((h) => h.pattern !== "fetch(" && h.pattern !== "fetch reference"), []);
+  // (ADR-0021 option C rejected); it may name its injected `fetch` as a value or key.
+  const allowedHere = ["fetch(", "fetch reference", "fetch: key"];
+  assert.deepEqual(findNetworkCalls(code, NETWORK_FILE).filter((h) => !allowedHere.includes(h.pattern)), []);
 });
 
 test("AC7: content/ai-client.js names no web address except the two base URLs", () => {
@@ -235,6 +261,27 @@ test("AC7: self-test: the patterns catch network calls and foreign URLs", () => 
     "c.create({ fetch: other.fetch.bind(win) });",
     "c.create({ fetch: win.fetch });",
     "c.create({ fetch: (u, i) => win.fetch(u, i) });",
+    // fetch: keys and destructuring renames
+    "const { fetch: f } = win;",
+    "const { fetch: f } = window; f(u);",
+    "const deps = { fetch: getter() };",
+    'const deps = { "fetch": f };',
+    // the hand-over outside an allowlisted file
+    "const client = TabellifyAiClient.create({ fetch: win.fetch.bind(win), AbortController: win.AbortController });",
+    "fetch: window.fetch.bind(window),",
+    // Zotero.HTTP without a dot after it, and destructured
+    "const h = Zotero.HTTP;",
+    "run(Zotero.HTTP);",
+    "Zotero?.HTTP.request('GET', u);",
+    "const { HTTP } = Zotero;",
+    "const { Items, HTTP: h } = Zotero;",
+    // opening a web page
+    "window.open(u);",
+    "win.open('https://x');",
+    "mainWindow.open(u, '_blank');",
+    "Zotero.launchURL(u);",
+    "Zotero.openURL(u);",
+    "const go = launchURL;",
     // bracket access
     'win["fetch"](u);',
     "Zotero['HTTP'].request('GET', u);",
@@ -253,13 +300,31 @@ test("AC7: self-test: the patterns catch network calls and foreign URLs", () => 
     "const prefetch = 1;",
     "refetchAll()",
     "this.fetched = true;",
-    "const client = TabellifyAiClient.create({ fetch: win.fetch.bind(win), AbortController: win.AbortController });",
-    "fetch: window.fetch.bind(window),",
     "const opts = { fetch: null };",
     "const s = 'tabellify-fetch-label';",
+    "const s = { 'tabellify-fetch': 1 };",
+    "const { Items } = Zotero;",
+    "const r = Zotero.HTTPS_ONLY;",
+    "mainWindow.openDialog(url, name, features);",
+    "Zotero.Reader.open(itemID);",
+    "IOUtils.open(path);",
   ]) {
     assert.deepEqual(findNetworkCalls(code), [], `false positive: ${code}`);
   }
+  // The hand-over is allowed only in a file on the hand-over allowlist; nothing else is.
+  const wiring = "content/run-wiring.js";
+  const handovers = new Set([wiring]);
+  for (const code of [
+    "const client = TabellifyAiClient.create({ fetch: win.fetch.bind(win), AbortController: win.AbortController });",
+    "fetch: window.fetch.bind(window),",
+  ]) {
+    assert.deepEqual(findNetworkCalls(code, wiring, handovers), [], `hand-over refused in an allowlisted file: ${code}`);
+    assert.ok(findNetworkCalls(code, "content/workspace.js", handovers).length > 0, `hand-over allowed outside the list: ${code}`);
+  }
+  for (const code of ["c.create({ fetch: other.fetch.bind(win) });", "const { fetch: f } = win;", "c.create({ fetch: win.fetch });"]) {
+    assert.ok(findNetworkCalls(code, wiring, handovers).length > 0, `not caught in the wiring file: ${code}`);
+  }
+  assert.equal(HANDOVER_FILES.size, 0, "no wiring file yet: a new entry needs review");
   assert.deepEqual(foreignUrls('"https://api.anthropic.com/" "https://api.openai.com/"'), []);
   assert.deepEqual(foreignUrls('"https://evil.example/"'), ["https://evil.example/"]);
   assert.deepEqual(foreignUrls('"https://api.openai.com/v1/x"'), ["https://api.openai.com/v1/x"]);
