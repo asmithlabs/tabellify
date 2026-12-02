@@ -706,3 +706,23 @@ test("AC24: planRun skips long or empty papers and refuses a run over a run limi
   // Nothing to send → not ok.
   assert.equal(M.planRun({ provider: "anthropic", model: "claude-sonnet-5-5", papers: [{ chars: 0, pages: 0 }], tags: tags1 }).ok, false);
 });
+
+test("planRun: sent + skipped + no-PDF papers may not exceed what one stored run holds", () => {
+  assert.equal(M.RUN_FILE_PAPERS_MAX, 100);
+  const papers = [
+    ...Array.from({ length: 20 }, () => ({ chars: 100, pages: 1 })),
+    ...Array.from({ length: 70 }, () => ({ chars: 0, pages: 0 })), // skipped: no text
+  ];
+  const at = plain(M.planRun({ provider: "openai", model: TEST_MODEL, papers, tags: tags1, noPdfCount: 10 }));
+  assert.equal(at.ok, true, JSON.stringify(at.violations));
+  const over = plain(M.planRun({ provider: "openai", model: TEST_MODEL, papers, tags: tags1, noPdfCount: 11 }));
+  assert.equal(over.ok, false);
+  assert.deepEqual(over.violations, [{ limit: "runPapers", value: 101, max: 100 }]);
+  // Without no-PDF papers, skipped papers alone can exceed it too.
+  const skippedOnly = [{ chars: 100, pages: 1 }, ...Array.from({ length: 100 }, () => ({ chars: 0, pages: 0 }))];
+  assert.equal(plain(M.planRun({ provider: "openai", model: TEST_MODEL, papers: skippedOnly, tags: tags1 })).violations[0].limit, "runPapers");
+  // A bad noPdfCount counts as 0.
+  for (const bad of [-5, 1.5, "3", null]) {
+    assert.equal(M.planRun({ provider: "openai", model: TEST_MODEL, papers, tags: tags1, noPdfCount: bad }).ok, true, String(bad));
+  }
+});

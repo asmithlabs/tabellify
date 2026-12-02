@@ -137,6 +137,14 @@ var TabellifyAiProvider = (() => {
     timeoutMs: 120000, // per request; the client owns the AbortController
   });
 
+  /**
+   * Most papers ONE stored run can hold, sent or skipped (ai-runs.json, ADR-0024 §2; the same
+   * number as TabellifyAiRuns.LIMITS.papers in ai-runs-model.js, which this pure file does not
+   * load; tests/unit/ai-pipeline.test.mjs checks they agree). Every paper of a run is stored,
+   * skipped ones too, so a run with more could not be saved to the end.
+   */
+  const RUN_FILE_PAPERS_MAX = 100;
+
   /** Early stop (ADR-0026 §3): real input tokens more than 50% over the high estimate. */
   const EARLY_STOP_FACTOR = 1.5;
 
@@ -797,12 +805,14 @@ var TabellifyAiProvider = (() => {
   /**
    * Apply the run limits before the run dialog (ADR-0026 §2): long or empty papers are
    * skipped with a reason (ADR-0024 reasons); a run over a run-wide limit cannot start.
-   * Papers without a PDF are skipped by the controller (`no-pdf`) before this is called.
+   * Papers without a PDF are skipped by the controller (`no-pdf`) before this is called; it
+   * passes their number as `noPdfCount`, because they are stored in the run as well: a run
+   * whose sent + skipped + no-PDF papers exceed RUN_FILE_PAPERS_MAX is refused ("runPapers").
    * @param {{ provider: "anthropic" | "openai", model: string, papers: PaperStats[],
-   *   tags: TagInput[], limits?: Partial<RunLimits> }} input
+   *   tags: TagInput[], limits?: Partial<RunLimits>, noPdfCount?: number }} input
    * @returns {RunPlan}
    */
-  function planRun({ provider, model, papers, tags, limits } = {}) {
+  function planRun({ provider, model, papers, tags, limits, noPdfCount = 0 } = {}) {
     assertProvider(provider);
     if (!Array.isArray(papers)) throw new TypeError("ai-invalid-paper");
     const lim = resolveLimits(limits);
@@ -822,6 +832,9 @@ var TabellifyAiProvider = (() => {
     if (est.inputTokens.high > lim.inputTokensPerRun) {
       violations.push({ limit: "inputTokensPerRun", value: est.inputTokens.high, max: lim.inputTokensPerRun });
     }
+    const noPdf = Number.isSafeInteger(noPdfCount) && noPdfCount > 0 ? noPdfCount : 0;
+    const stored = send.length + skipped.length + noPdf;
+    if (stored > RUN_FILE_PAPERS_MAX) violations.push({ limit: "runPapers", value: stored, max: RUN_FILE_PAPERS_MAX });
     return { ok: send.length > 0 && violations.length === 0, limits: lim, send, skipped, estimate: est, violations };
   }
 
@@ -839,6 +852,7 @@ var TabellifyAiProvider = (() => {
     DEFAULT_LIMITS,
     HARD_MAX_LIMITS,
     RETRY,
+    RUN_FILE_PAPERS_MAX,
     EARLY_STOP_FACTOR,
     ANSWER_SCHEMA,
     SYSTEM_PROMPT,

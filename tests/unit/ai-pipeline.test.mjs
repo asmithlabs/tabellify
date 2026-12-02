@@ -377,6 +377,10 @@ test("contract: every skip reason planRun gives is one the runs model stores", (
   });
 });
 
+test("contract: the provider model's per-run paper cap equals ai-runs.json's paper limit", () => {
+  assert.equal(P.RUN_FILE_PAPERS_MAX, Runs.LIMITS.papers);
+});
+
 test("contract: every client failure code maps to an Outcome the provider model knows (no silent fallback)", () => {
   // Codes the client can report after a request was really attempted.
   const attempted = { aborted: "cancelled", timeout: "timeout", network: "network", "too-large": "too-large" };
