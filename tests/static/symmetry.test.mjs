@@ -242,3 +242,22 @@ test("F005b AC12: Tabellify.init registers the reader section and shutdown unreg
   const shutdown = body("shutdown");
   assert.ok(shutdown.indexOf("unregisterReaderTags()") < shutdown.indexOf("unregisterMenu()"));
 });
+
+test("F010 AC11: ai-client.js removes the unload listener it adds and clears every timer it starts", () => {
+  // The network client (ADR-0021 §7) adds one "unload" listener in create() and starts one
+  // timeout timer per request. Text check that the cleanup exists IN THE SAME FILE, with the
+  // same event name and the same listener function; tests/unit/ai-client.test.mjs proves it
+  // runs (unload aborts a pending request and leaves no timer or listener).
+  const client = sources.find((s) => s.file === join("content", "ai-client.js"));
+  assert.ok(client, "src/content/ai-client.js missing");
+  const code = client.code;
+  const pairsOf = (verb) =>
+    [...code.matchAll(new RegExp(`\\.${verb}\\(\\s*"([^"]+)",\\s*([\\w$]+)\\s*\\)`, "g"))].map((m) => `${m[1]}:${m[2]}`);
+  const adds = pairsOf("addEventListener");
+  assert.deepEqual(adds, ["unload:onUnload"], "expected exactly one unload listener (check is vacuous otherwise)");
+  assert.deepEqual(pairsOf("removeEventListener"), adds, "every listener added must be removed with the same function");
+  // Inside the file the injected timer functions are called setTimer / clearTimer.
+  assert.equal((code.match(/\bsetTimer\(/g) ?? []).length, 1, "expected one setTimer( call (one per request)");
+  assert.ok((code.match(/\bclearTimer\(\s*entry\.timer\s*\)/g) ?? []).length >= 2,
+    "the timer must be cleared when the request ends AND on cancel/dispose");
+});
