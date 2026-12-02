@@ -620,7 +620,7 @@ test("contract: setDecision() and decide() agree on every review transition", ()
       for (const annotationKey of [null, "ANNO1234"]) {
         if (annotationKey !== null && from === "pending") continue; // linking needs a decision
         for (const to of ["pending", "accepted", "rejected"]) {
-          for (const now of [LATER, ""]) {
+          for (const now of [LATER, "", "2026-12-01", "yesterday", "2026-12-01T10:20:00+01:00", "2026-13-45T10:20:00.000Z", 1764584400000]) {
             const { data, runId } = startedRun();
             const saved = Runs.savePaper(data, runId, { itemKey: "K1", attachmentKey: null, status: "done",
               suggestions: [{ tag: "Heat index", quote: "q", pageIndex: 0, checkState: verified ? "found" : "not-found", verified }] }).data;
@@ -641,7 +641,8 @@ test("contract: setDecision() and decide() agree on every review transition", ()
       }
     }
   }
-  assert.ok(checked >= 30, `${checked} transitions`);
+  assert.ok(checked >= 100, `${checked} transitions`);
+  assert.equal(S.ISO_DATE_PATTERN.source, Runs.ISO_DATE_PATTERN.source);
 });
 
 test("chain (AC23): accepted suggestions in ai-runs.json become CSV 'AI' cells; itemKey must be mapped to the row id", async () => {

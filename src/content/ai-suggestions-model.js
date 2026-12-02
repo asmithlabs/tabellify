@@ -162,6 +162,13 @@ var TabellifyAiSuggestions = {
 
   DECISIONS: Object.freeze(["pending", "accepted", "rejected"]),
 
+  /**
+   * The shape Date.prototype.toISOString() writes: "2026-12-01T10:20:00.000Z" (UTC). The same
+   * rule as TabellifyAiRuns.ISO_DATE_PATTERN, so a time decide() takes is one ai-runs.json
+   * stores (tests/unit/ai-pipeline.test.mjs checks both agree).
+   */
+  ISO_DATE_PATTERN: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/,
+
   /** Every CheckState, in the order of the CheckState typedef above. */
   CHECK_STATES: Object.freeze(["found", "found-page-unchecked", "not-found", "too-short", "not-checked"]),
 
@@ -616,6 +623,17 @@ var TabellifyAiSuggestions = {
   // cannot silently change a decision.
 
   /**
+   * An ISO time as setDecision() in ai-runs-model.js requires it: the toISOString() shape,
+   * and a real date (Date.parse alone also reads loose text such as "yesterday" in some
+   * engines, and the pattern alone allows month 13).
+   * @param {unknown} value
+   * @returns {boolean}
+   */
+  isIsoTime(value) {
+    return typeof value === "string" && this.ISO_DATE_PATTERN.test(value) && Number.isFinite(Date.parse(value));
+  },
+
+  /**
    * Whether the Accept button may be enabled for this suggestion.
    * @param {Suggestion} suggestion
    */
@@ -627,12 +645,12 @@ var TabellifyAiSuggestions = {
    * Apply one review action to one suggestion.
    * @param {Suggestion} suggestion
    * @param {"accept" | "reject" | "undo"} action
-   * @param {string} now  ISO time of the click
+   * @param {string} now  ISO time of the click (isIsoTime(); otherwise "bad-time")
    * @returns {{ ok: true, suggestion: Suggestion } | { ok: false, error: string }}
    */
   decide(suggestion, action, now) {
     if (!this.isSuggestion(suggestion)) return { ok: false, error: this.ERR_BAD_SUGGESTION };
-    if (typeof now !== "string" || now === "") return { ok: false, error: this.ERR_BAD_TIME };
+    if (!this.isIsoTime(now)) return { ok: false, error: this.ERR_BAD_TIME };
     switch (action) {
       case "accept":
         if (suggestion.decision !== "pending") return { ok: false, error: this.ERR_NOT_PENDING };
@@ -721,7 +739,7 @@ var TabellifyAiSuggestions = {
     if (!paper || typeof paper !== "object" || !Array.isArray(paper.suggestions)) {
       return { ok: false, error: this.ERR_BAD_SUGGESTION };
     }
-    if (typeof now !== "string" || now === "") return { ok: false, error: this.ERR_BAD_TIME };
+    if (!this.isIsoTime(now)) return { ok: false, error: this.ERR_BAD_TIME };
     let changed = 0;
     const suggestions = paper.suggestions.map((s) => {
       if (!applies(s)) return s;

@@ -701,6 +701,12 @@ test("Review: bad action, time or suggestion is refused", () => {
   assert.equal(A.decide(verified(), "__proto__", NOW).error, A.ERR_BAD_ACTION);
   assert.equal(A.decide(verified(), "accept", undefined).error, A.ERR_BAD_TIME);
   assert.equal(A.decide(verified(), "accept", "").error, A.ERR_BAD_TIME);
+  // Only an ISO time as toISOString() writes it, and a real date.
+  for (const bad of ["2026-12-01", "yesterday", "2026-12-01T10:20:00+01:00", "2026-13-45T10:20:00.000Z", "2026-12-01 10:20:00Z", 1764584400000]) {
+    assert.equal(A.decide(verified(), "reject", bad).error, A.ERR_BAD_TIME, String(bad));
+    assert.equal(A.acceptAllVerified({ suggestions: [verified()] }, bad).error, A.ERR_BAD_TIME, String(bad));
+  }
+  assert.equal(A.decide(verified(), "reject", "2026-12-01T10:20:00Z").ok, true);
   assert.equal(A.decide(null, "accept", NOW).error, A.ERR_BAD_SUGGESTION);
   assert.equal(A.decide({ ...verified(), decision: "maybe" }, "accept", NOW).error, A.ERR_BAD_SUGGESTION);
   // "verified" must be exactly true.
