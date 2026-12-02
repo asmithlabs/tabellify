@@ -897,15 +897,18 @@ var TabellifyAiProvider = (() => {
    * codebook tag name over TAG_NAME_MAX characters is a "tagName" violation (it is never
    * sent cut, since the model must answer with the exact name).
    * Papers without a PDF are skipped by the controller (`no-pdf`) before this is called; it
-   * passes their number as `noPdfCount`, because they are stored in the run as well: a run
-   * whose sent + skipped + no-PDF papers exceed RUN_FILE_PAPERS_MAX is refused ("runPapers").
+   * MUST pass their number as `noPdfCount` (0 when there are none), because they are stored
+   * in the run as well: a run whose sent + skipped + no-PDF papers exceed
+   * RUN_FILE_PAPERS_MAX is refused ("runPapers"). A missing or bad `noPdfCount` throws
+   * TypeError "ai-invalid-no-pdf-count", so a caller cannot forget it silently.
    * @param {{ provider: "anthropic" | "openai", model: string, papers: PaperStats[],
-   *   tags: TagInput[], limits?: Partial<RunLimits>, noPdfCount?: number }} input
+   *   tags: TagInput[], limits?: Partial<RunLimits>, noPdfCount: number }} input
    * @returns {RunPlan}
    */
-  function planRun({ provider, model, papers, tags, limits, noPdfCount = 0 } = {}) {
+  function planRun({ provider, model, papers, tags, limits, noPdfCount } = {}) {
     assertProvider(provider);
     if (!Array.isArray(papers)) throw new TypeError("ai-invalid-paper");
+    if (!Number.isSafeInteger(noPdfCount) || noPdfCount < 0) throw new TypeError("ai-invalid-no-pdf-count");
     const lim = resolveLimits(limits);
     const send = [];
     const skipped = [];
@@ -926,8 +929,7 @@ var TabellifyAiProvider = (() => {
     if (est.inputTokens.high > lim.inputTokensPerRun) {
       violations.push({ limit: "inputTokensPerRun", value: est.inputTokens.high, max: lim.inputTokensPerRun });
     }
-    const noPdf = Number.isSafeInteger(noPdfCount) && noPdfCount > 0 ? noPdfCount : 0;
-    const stored = send.length + skipped.length + noPdf;
+    const stored = send.length + skipped.length + noPdfCount;
     if (stored > RUN_FILE_PAPERS_MAX) violations.push({ limit: "runPapers", value: stored, max: RUN_FILE_PAPERS_MAX });
     return { ok: send.length > 0 && violations.length === 0, limits: lim, send, skipped, estimate: est, violations };
   }

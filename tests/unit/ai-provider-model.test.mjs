@@ -751,7 +751,7 @@ test("AC24: planRun skips long or empty papers and refuses a run over a run limi
     { title: "ok 2", chars: 1000, pages: 1 },
     null,
   ];
-  const plan = plain(M.planRun({ provider: "anthropic", model: "claude-sonnet-5-5", papers, tags: tags1 }));
+  const plan = plain(M.planRun({ provider: "anthropic", model: "claude-sonnet-5-5", papers, tags: tags1, noPdfCount: 0 }));
   assert.equal(plan.ok, true);
   assert.deepEqual(plan.send, [0, 4]);
   assert.deepEqual(plan.skipped, [
@@ -765,26 +765,26 @@ test("AC24: planRun skips long or empty papers and refuses a run over a run limi
   assert.deepEqual(plan.estimate, only);
 
   // Raised user limits (within the hard maximum) let the long paper in.
-  const raised = M.planRun({ provider: "anthropic", model: "claude-sonnet-5-5", papers, tags: tags1, limits: { pagesPerPaper: 100, charsPerPaper: 600000 } });
+  const raised = M.planRun({ provider: "anthropic", model: "claude-sonnet-5-5", papers, tags: tags1, limits: { pagesPerPaper: 100, charsPerPaper: 600000 }, noPdfCount: 0 });
   assert.deepEqual(plain(raised.send), [0, 2, 3, 4]);
 
   // Too many papers.
   const many = Array.from({ length: 26 }, () => ({ chars: 100, pages: 1 }));
-  const p2 = plain(M.planRun({ provider: "openai", model: TEST_MODEL, papers: many, tags: tags1 }));
+  const p2 = plain(M.planRun({ provider: "openai", model: TEST_MODEL, papers: many, tags: tags1, noPdfCount: 0 }));
   assert.equal(p2.ok, false);
   assert.deepEqual(p2.violations, [{ limit: "papersPerRun", value: 26, max: 25 }]);
-  assert.equal(M.planRun({ provider: "openai", model: TEST_MODEL, papers: many, tags: tags1, limits: { papersPerRun: 26 } }).ok, true);
+  assert.equal(M.planRun({ provider: "openai", model: TEST_MODEL, papers: many, tags: tags1, limits: { papersPerRun: 26 }, noPdfCount: 0 }).ok, true);
 
   // Too many estimated input tokens (high end).
   const heavy = Array.from({ length: 25 }, () => ({ chars: 399000, pages: 60 }));
-  const p3 = plain(M.planRun({ provider: "anthropic", model: "claude-sonnet-5-5", papers: heavy, tags: tags1 }));
+  const p3 = plain(M.planRun({ provider: "anthropic", model: "claude-sonnet-5-5", papers: heavy, tags: tags1, noPdfCount: 0 }));
   assert.equal(p3.ok, false);
   assert.equal(p3.violations[0].limit, "inputTokensPerRun");
   assert.equal(p3.violations[0].max, 1000000);
   assert.ok(p3.violations[0].value > 1000000);
 
   // Nothing to send → not ok.
-  assert.equal(M.planRun({ provider: "anthropic", model: "claude-sonnet-5-5", papers: [{ chars: 0, pages: 0 }], tags: tags1 }).ok, false);
+  assert.equal(M.planRun({ provider: "anthropic", model: "claude-sonnet-5-5", papers: [{ chars: 0, pages: 0 }], tags: tags1, noPdfCount: 0 }).ok, false);
 });
 
 test("planRun: sent + skipped + no-PDF papers may not exceed what one stored run holds", () => {
@@ -800,9 +800,11 @@ test("planRun: sent + skipped + no-PDF papers may not exceed what one stored run
   assert.deepEqual(over.violations, [{ limit: "runPapers", value: 101, max: 100 }]);
   // Without no-PDF papers, skipped papers alone can exceed it too.
   const skippedOnly = [{ chars: 100, pages: 1 }, ...Array.from({ length: 100 }, () => ({ chars: 0, pages: 0 }))];
-  assert.equal(plain(M.planRun({ provider: "openai", model: TEST_MODEL, papers: skippedOnly, tags: tags1 })).violations[0].limit, "runPapers");
-  // A bad noPdfCount counts as 0.
-  for (const bad of [-5, 1.5, "3", null]) {
-    assert.equal(M.planRun({ provider: "openai", model: TEST_MODEL, papers, tags: tags1, noPdfCount: bad }).ok, true, String(bad));
+  assert.equal(plain(M.planRun({ provider: "openai", model: TEST_MODEL, papers: skippedOnly, tags: tags1, noPdfCount: 0 })).violations[0].limit, "runPapers");
+  // noPdfCount is required: missing or bad throws (the caller must count no-PDF papers).
+  for (const bad of [undefined, -5, 1.5, "3", null, NaN, 2 ** 53]) {
+    assert.throws(() => M.planRun({ provider: "openai", model: TEST_MODEL, papers, tags: tags1, noPdfCount: bad }),
+      { name: "TypeError", message: "ai-invalid-no-pdf-count" }, String(bad));
   }
+  assert.throws(() => M.planRun({ provider: "openai", model: TEST_MODEL, papers, tags: tags1 }), /ai-invalid-no-pdf-count/);
 });

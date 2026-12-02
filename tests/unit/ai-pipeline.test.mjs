@@ -374,6 +374,7 @@ test("contract: every skip reason planRun gives is one the runs model stores", (
   const plan = P.planRun({
     provider: "anthropic",
     model: MODEL,
+    noPdfCount: 0,
     tags: [{ name: "x" }],
     papers: [
       { chars: 0, pages: 3 }, // no-text
@@ -944,7 +945,7 @@ test(
 
 test("AC24 chain: planRun estimate vs real usage summed by savePaper -> earlyStop only above +50%", async () => {
   const stats = [{ title: PAPER.title, chars: PAPER.pages.join("").length, pages: PAPER.pages.length }];
-  const plan = P.planRun({ provider: "anthropic", model: MODEL, papers: stats, tags: [{ name: "Heat index", hint: HINT }, { name: "Temperature" }, { name: "Hospitalization" }] });
+  const plan = P.planRun({ provider: "anthropic", model: MODEL, papers: stats, tags: [{ name: "Heat index", hint: HINT }, { name: "Temperature" }, { name: "Hospitalization" }], noPdfCount: 0 });
   assert.equal(plan.ok, true);
   const high = plan.estimate.inputTokens.high;
 
