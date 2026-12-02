@@ -397,6 +397,22 @@ test("contract: every skip reason planRun gives is one the runs model stores", (
   });
 });
 
+test("contract: the provider model and the suggestions model count UTF-8 bytes the same way", () => {
+  // ASCII, Latin-1, Greek, Hebrew, Arabic, Devanagari, CJK, emoji (surrogate pairs), a ZWJ
+  // sequence, and lone surrogates (counted as U+FFFD, 3 bytes, as TextEncoder writes it).
+  const sample = "Heat é ß Ωμέγα שלום مرحبا हिन्दी 高温指数 東京 🌡️ 👩\u200D🔬 \uD800 x \uDC00 end\uD83D";
+  assert.equal(P.utf8Bytes(sample), S.utf8Length(sample));
+  assert.equal(P.utf8Bytes(sample), new TextEncoder().encode(sample).length);
+  for (let cut = 0; cut <= sample.length; cut++) {
+    const part = sample.slice(0, cut);
+    assert.equal(P.utf8Bytes(part), S.utf8Length(part), `first ${cut} units`);
+  }
+  // The same early stop: both stop a little after the cap.
+  const big = sample.repeat(20000);
+  assert.equal(P.utf8Bytes(big, 1000000), S.utf8Length(big, 1000000));
+  assert.ok(P.utf8Bytes(big, 1000000) > 1000000);
+});
+
 test("contract: the provider model's per-run paper cap equals ai-runs.json's paper limit", () => {
   assert.equal(P.RUN_FILE_PAPERS_MAX, Runs.LIMITS.papers);
 });

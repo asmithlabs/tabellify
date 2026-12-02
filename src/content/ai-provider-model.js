@@ -270,10 +270,12 @@ var TabellifyAiProvider = (() => {
    * little after `stopAfter`. The client already stops reading at 1,000,000 bytes, so a body
    * from it always passes; this keeps the model's own cap in the same unit (bytes, not
    * UTF-16 characters) for any other caller. Lone surrogates count 3 bytes (U+FFFD).
+   * Public so tests/unit/ai-pipeline.test.mjs can check it counts exactly like
+   * TabellifyAiSuggestions.utf8Length() (both apply the same 1,000,000-byte cap).
    * @param {string} s
-   * @param {number} stopAfter
+   * @param {number} [stopAfter]
    */
-  function utf8Bytes(s, stopAfter) {
+  function utf8Bytes(s, stopAfter = Infinity) {
     let bytes = 0;
     for (let i = 0; i < s.length && bytes <= stopAfter; i++) {
       const c = s.charCodeAt(i);
@@ -966,6 +968,7 @@ var TabellifyAiProvider = (() => {
     buildTestKeyRequest,
     buildPaperRequest,
     // responses, errors, retries
+    utf8Bytes,
     outcomeFromClient,
     parseResponse,
     parseRetryAfter,
