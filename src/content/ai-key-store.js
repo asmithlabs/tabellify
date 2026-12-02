@@ -252,7 +252,10 @@ var TabellifyAiKeyStore = {
 
       /**
        * The key for one provider, decrypted. Call only right before a request is sent.
-       * `key` is a non-enumerable property (see withHiddenKey()): read it as `result.key`.
+       * `key` is a non-enumerable property (see withHiddenKey()). Read `result.key` directly
+       * and hand it straight to the network client; do NOT copy the result (spread,
+       * Object.assign, structuredClone, JSON): a copy silently loses the key, and keeping
+       * copies around is exactly what the hidden property is meant to prevent.
        * @param {string} provider
        * @returns {Promise<{ status: "found", key: string, mode: string } | { status: "none" } | { status: "error", code: string }>}
        */

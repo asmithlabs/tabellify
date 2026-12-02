@@ -132,6 +132,12 @@ test("the key in a found or cleaned result is hidden from JSON.stringify, spread
   assert.ok(!JSON.stringify({ wrapped: [found] }).includes(KEY_A));
   assert.deepEqual(Object.keys(found).sort(), ["mode", "status"]);
   assert.equal({ ...found }.key, undefined);
+  assert.equal(Object.assign({}, found).key, undefined);
+  // structuredClone (what postMessage and IndexedDB use) copies only enumerable properties.
+  const cloned = structuredClone(found);
+  assert.equal(cloned.key, undefined);
+  assert.equal(cloned.status, "found");
+  assert.ok(!JSON.stringify(cloned).includes(KEY_A));
   assert.equal(Object.getOwnPropertyDescriptor(found, "key").enumerable, false);
   assert.throws(() => { found.key = "other"; }, TypeError, "read-only (strict mode)");
   // Session-only keys too.
