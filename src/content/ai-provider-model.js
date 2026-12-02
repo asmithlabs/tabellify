@@ -146,6 +146,16 @@ var TabellifyAiProvider = (() => {
   const CHARS_PER_TOKEN = 4;
   const HIGH_FACTOR = 1.35;
 
+  /**
+   * Longest parts of a paper request that are not page text: the title is cut to TITLE_MAX
+   * characters; a longer tag name or hint is refused (a tag name must be sent exactly, and
+   * hints are stored with at most HINT_MAX characters, ADR-0024 §2). They keep the
+   * researcher-written and library-written parts of a prompt small.
+   */
+  const TITLE_MAX = 1000;
+  const TAG_NAME_MAX = 200;
+  const HINT_MAX = 500;
+
   /** Longest quote the model may give (ADR-0024 §2) and most suggestions per paper. */
   const QUOTE_MAX = 1000;
   const SUGGESTIONS_MAX = 200;
@@ -351,11 +361,15 @@ var TabellifyAiProvider = (() => {
     if (!Array.isArray(tags) || tags.length === 0) throw new TypeError("ai-invalid-tags");
     const columns = tags.map((t) => {
       if (!isPlainObject(t) || typeof t.name !== "string" || t.name === "") throw new TypeError("ai-invalid-tags");
+      if (t.name.length > TAG_NAME_MAX) throw new TypeError("ai-tag-too-long");
       const col = { column: t.name };
-      if (typeof t.hint === "string" && t.hint.trim() !== "") col.hint = t.hint;
+      if (typeof t.hint === "string" && t.hint.trim() !== "") {
+        if (t.hint.length > HINT_MAX) throw new TypeError("ai-hint-too-long");
+        col.hint = t.hint;
+      }
       return col;
     });
-    const title = typeof paper.title === "string" ? paper.title : "";
+    const title = typeof paper.title === "string" ? paper.title.slice(0, TITLE_MAX) : "";
     const items = [`${COLUMNS_LABEL}\n${JSON.stringify(columns)}`, `${TITLE_LABEL}\n${title}`];
     const pages = paper.pages.map((p) => (typeof p === "string" ? p : ""));
     if (paper.pagesKnown === false) {
@@ -369,6 +383,10 @@ var TabellifyAiProvider = (() => {
   /**
    * The request for one paper (010b). Structured output, no sampling parameters, no
    * thinking settings, no tools, no user identifier (ADR-0021 §5–§6, ADR-0023 §3, ADR-0026 §5).
+   * Throws TypeError "ai-paper-too-large" when the paper has more pages than pagesPerPaper or
+   * more characters of page text than charsPerPaper (the run's limits), "ai-tag-too-long" /
+   * "ai-hint-too-long" for a tag name over 200 / a hint over 500 characters. The title is
+   * cut to 1,000 characters.
    * @param {"anthropic" | "openai"} provider
    * @param {{ model: string, paper: PaperInput, tags: TagInput[], limits?: Partial<RunLimits> }} input
    * @returns {RequestDescriptor}
@@ -376,7 +394,14 @@ var TabellifyAiProvider = (() => {
   function buildPaperRequest(provider, { model, paper, tags, limits } = {}) {
     assertProvider(provider);
     assertModel(model);
-    const maxOut = resolveLimits(limits).outputTokensPerRequest;
+    const lim = resolveLimits(limits);
+    const maxOut = lim.outputTokensPerRequest;
+    // ADR-0026 §2: the per-paper limits hold for what is SENT, not only for the plan, so a
+    // caller that skipped planRun() (or passed other pages) cannot send more.
+    if (isPlainObject(paper) && Array.isArray(paper.pages)) {
+      const chars = paper.pages.reduce((n, p) => n + (typeof p === "string" ? p.length : 0), 0);
+      if (paper.pages.length > lim.pagesPerPaper || chars > lim.charsPerPaper) throw new TypeError("ai-paper-too-large");
+    }
     const items = paperTextItems(paper, tags);
     if (provider === "anthropic") {
       return descriptor(provider, {
@@ -867,6 +892,9 @@ var TabellifyAiProvider = (() => {
     HARD_MAX_LIMITS,
     RETRY,
     RUN_FILE_PAPERS_MAX,
+    TITLE_MAX,
+    TAG_NAME_MAX,
+    HINT_MAX,
     EARLY_STOP_FACTOR,
     ANSWER_SCHEMA,
     SYSTEM_PROMPT,
