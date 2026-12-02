@@ -334,8 +334,11 @@ var TabellifyAiClient = {
           clearTimer(entry.timer);
           running.delete(entry);
         }
+        // Only the status number or the fixed error code is logged (never the body, headers
+        // or URL); copied into its own variable so the log call names nothing else.
+        const statusOrCode = result.ok ? result.status : result.error;
         try {
-          log(`Tabellify: AI request ${provider} ${result.ok ? result.status : result.error}`);
+          log(`Tabellify: AI request ${provider} ${statusOrCode}`);
         } catch {
           // A failing log helper must not turn a finished request into a rejected Promise.
         }

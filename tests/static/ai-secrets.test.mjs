@@ -2,11 +2,17 @@
 // (ADR-0022 §4: the key never in Debug Output; ADR-0023 §4 and ADR-0026 P9: Debug Output gets
 // counts, codes and timings only, never prompts, quotes, paper text or titles).
 //
-// Scope: every src/content/ai-*.js file (today ai-client.js; the provider model, key store,
-// runs store and annotation writer join automatically when they land). In those files, no
-// call to Zotero.debug(, Zotero.logError(, console.<anything>( or a log helper
-// (log(, this.log(, W.log(, …) may pass an identifier named key, apiKey, prompt, quote, text
-// or title, as an argument, inside a template ${…}, or as a property (x.apiKey).
+// Scope: every src/content/ai-*.js file, AND every other .js file under src/ whose code
+// (comments removed) names TabellifyAiKeyStore, TabellifyAiClient or TabellifyAiProvider:
+// that is where keys, requests and answers are handled (today only the ai-*.js files; the
+// workspace controller joins automatically when it starts using them). In those files, no
+// log call may pass an identifier named key, apiKey, prompt, quote, text, title, auth,
+// headers, init, body, bodyText, pages, hint, hints, plain, cipher, password, request,
+// response or result, as an argument, inside a template ${…}, or as a property (x.apiKey),
+// and no log call may contain JSON.stringify (it would copy a whole object, whatever its
+// field names). Log calls are: Zotero.debug( / logError( / log( / warn(, console.<any>(,
+// dump(, Cu.reportError( (or Components.utils.reportError(),
+// Services.console.logStringMessage(, and a log helper (log(, this.log(, W.log(, …).
 // Text inside string literals does not count ("Key saved" is not the variable `key`).
 //
 // HEURISTIC, not a proof (like the other static guards): a key copied into a variable with
@@ -16,19 +22,48 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { join, dirname, relative, sep, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripComments } from "../helpers/strip-comments.mjs";
 
-const contentDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "content");
+const srcDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src");
+const contentDir = join(srcDir, "content");
 
 /** Identifiers that must never reach a log call in an AI file (spec F010 AC10). */
-export const FORBIDDEN_NAMES = ["key", "apiKey", "prompt", "quote", "text", "title"];
+export const FORBIDDEN_NAMES = [
+  "key", "apiKey", "prompt", "quote", "text", "title",
+  // request and answer parts: the key header, the paper text, the raw answer
+  "auth", "headers", "init", "body", "bodyText", "pages", "hint", "hints",
+  // key store values
+  "plain", "cipher", "password",
+  // whole objects that hold any of the above
+  "request", "response", "result",
+];
 
-/** Start of a log call: Zotero.debug(, Zotero.logError(, console.x(, log( / a.log(. */
-const LOG_CALL = /(?:\bZotero\s*\.\s*(?:debug|logError)|\bconsole\s*\.\s*[\w$]+|(?<![\w$])(?:[\w$]+\s*\.\s*)?log)\s*\(/g;
+/** The globals whose users handle keys, requests and answers (see the scope above). */
+export const AI_GLOBALS = ["TabellifyAiKeyStore", "TabellifyAiClient", "TabellifyAiProvider"];
+
+/**
+ * Start of a log call: Zotero.debug( / logError( / log( / warn(, console.x(, dump(,
+ * Cu.reportError( / Components.utils.reportError(, Services.console.logStringMessage(,
+ * log( / a.log(.
+ */
+const LOG_CALL = new RegExp(
+  [
+    "\\bZotero\\s*\\.\\s*(?:debug|logError|log|warn)",
+    "\\bconsole\\s*\\.\\s*[\\w$]+",
+    "(?<![\\w$.])dump",
+    "\\b(?:Cu|Components\\s*\\.\\s*utils)\\s*\\.\\s*reportError",
+    "\\bServices\\s*\\.\\s*console\\s*\\.\\s*logStringMessage",
+    "(?<![\\w$])(?:[\\w$]+\\s*\\.\\s*)?log",
+  ].map((p) => `(?:${p})`).join("|") + "\\s*\\(",
+  "g",
+);
 
 const FORBIDDEN_RE = new RegExp(`(?<![\\w$])(?:${FORBIDDEN_NAMES.join("|")})(?![\\w$])`);
+
+/** JSON.stringify copies a whole object into the line, whatever its field names. */
+const STRINGIFY_RE = /\bJSON\s*\.\s*stringify\b/;
 
 /**
  * Argument text of every log call in `code` (comments already removed), with parentheses
@@ -103,22 +138,46 @@ export function findSecretLogs(code) {
   for (const { line, args } of logCalls(code)) {
     // Skip a helper's own definition, e.g. `log(message) {`.
     if (/^\s*message\s*$/.test(args)) continue;
-    const m = codeOnly(args).match(FORBIDDEN_RE);
-    if (m) hits.push({ line, name: m[0], text: args.replace(/\s+/g, " ").trim() });
+    const code = codeOnly(args);
+    const m = code.match(FORBIDDEN_RE) ?? code.match(STRINGIFY_RE);
+    if (m) hits.push({ line, name: m[0].replace(/\s+/g, ""), text: args.replace(/\s+/g, " ").trim() });
   }
   return hits;
 }
 
-const aiFiles = readdirSync(contentDir).filter((f) => /^ai-.*\.js$/.test(f)).sort();
+/**
+ * The files in scope: content/ai-*.js, and any other file whose code (comments removed)
+ * names one of AI_GLOBALS.
+ * @param {Array<{ path: string, code: string }>} files  path under src/ ("/" separators)
+ * @returns {string[]} the paths in scope
+ */
+export function aiScope(files) {
+  const uses = new RegExp(`(?<![\\w$])(?:${AI_GLOBALS.join("|")})(?![\\w$])`);
+  return files.filter(({ path, code }) => /^content\/ai-[^/]*\.js$/.test(path) || uses.test(code)).map((f) => f.path);
+}
 
-test("AC10: no log call in src/content/ai-*.js passes key / apiKey / prompt / quote / text / title", () => {
-  assert.ok(aiFiles.includes("ai-client.js"), "ai-client.js not scanned (check is vacuous)");
+function listJs(dir) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((d) => {
+    const full = join(dir, d.name);
+    if (d.isDirectory()) return listJs(full);
+    return d.isFile() && [".js", ".mjs"].includes(extname(d.name)) ? [full] : [];
+  });
+}
+
+const srcFiles = listJs(srcDir).map((full) => ({
+  path: relative(srcDir, full).split(sep).join("/"),
+  code: stripComments(readFileSync(full, "utf8"), extname(full)),
+}));
+const scope = aiScope(srcFiles);
+
+test("AC10: no log call in the AI files passes a secret, request, answer or paper text, or JSON.stringify", () => {
+  assert.ok(scope.includes("content/ai-client.js"), "ai-client.js not scanned (check is vacuous)");
+  assert.ok(scope.includes("content/ai-key-store.js"), "ai-key-store.js not scanned");
   let calls = 0;
   const violations = [];
-  for (const f of aiFiles) {
-    const code = stripComments(readFileSync(join(contentDir, f), "utf8"), ".js");
+  for (const { path, code } of srcFiles.filter((f) => scope.includes(f.path))) {
     calls += logCalls(code).length;
-    for (const hit of findSecretLogs(code)) violations.push(`src/content/${f}:${hit.line} [${hit.name}] ${hit.text}`);
+    for (const hit of findSecretLogs(code)) violations.push(`src/${path}:${hit.line} [${hit.name}] ${hit.text}`);
   }
   assert.ok(calls >= 1, "no log call found in the AI files (pattern broken?)");
   assert.deepEqual(violations, [], `log calls with secrets or paper text:\n${violations.join("\n")}`);
@@ -127,7 +186,7 @@ test("AC10: no log call in src/content/ai-*.js passes key / apiKey / prompt / qu
 test("AC10: ai-client.js logs only the fixed \"Tabellify: AI request\" line", () => {
   const code = stripComments(readFileSync(join(contentDir, "ai-client.js"), "utf8"), ".js");
   const calls = logCalls(code).map((c) => c.args.trim());
-  assert.deepEqual(calls, ["`Tabellify: AI request ${provider} ${result.ok ? result.status : result.error}`"]);
+  assert.deepEqual(calls, ["`Tabellify: AI request ${provider} ${statusOrCode}`"]);
   assert.doesNotMatch(code, /\bconsole\s*\./);
   assert.doesNotMatch(code, /\bZotero\b/);
 });
@@ -143,9 +202,45 @@ test("AC10: self-test: forbidden identifiers in log calls are caught", () => {
     "log(auth.apiKey);",
     "W.log(`${ `${text}` }`);",
     "Zotero.debug(`a ${f(key)} b`);",
+    // more names
+    "log(`AI ${result.status}`);",
+    "Zotero.debug(`h ${init.headers}`);",
+    "log(res.bodyText);",
+    "this.log(`pages ${paper.pages.length}`);",
+    "log(auth);",
+    "Zotero.debug(String(response));",
+    "log(`hint: ${hints[t]}`);",
+    "log(`${request.url}`);",
+    "log(cipher);",
+    "log(entry.password);",
+    "log(plain);",
+    "log(req.body);",
+    // more log calls
+    "dump(`key ${apiKey}\\n`);",
+    "Cu.reportError(result);",
+    "Components.utils.reportError(response);",
+    "Services.console.logStringMessage(`t ${text}`);",
+    "Zotero.log(prompt);",
+    "Zotero.warn(quote);",
+    // JSON.stringify inside a log call copies whole objects
+    "log(JSON.stringify(stats));",
+    "Zotero.debug(`run ${JSON.stringify(run)}`);",
+    "dump(JSON .stringify(x));",
   ]) {
     assert.ok(findSecretLogs(code).length > 0, `not caught: ${code}`);
   }
+});
+
+test("AC10: self-test: the scope takes ai-*.js and any file that names an AI global", () => {
+  const files = [
+    { path: "content/ai-runs-store.js", code: "var X = 1;" },
+    { path: "content/workspace.js", code: "const c = TabellifyAiClient.create(deps);" },
+    { path: "content/other.js", code: "const k = await TabellifyAiKeyStore.create({}).getKey(p);" },
+    { path: "bootstrap.js", code: "const r = TabellifyAiProvider.buildTestKeyRequest(p, m);" },
+    { path: "content/table.js", code: "const notAi = MyTabellifyAiClientLike;" },
+    { path: "content/csv-model.js", code: "var TabellifyCsv = {};" },
+  ];
+  assert.deepEqual(aiScope(files), ["content/ai-runs-store.js", "content/workspace.js", "content/other.js", "bootstrap.js"]);
 });
 
 test("AC10: self-test: safe log calls are not flagged", () => {
@@ -156,6 +251,12 @@ test("AC10: self-test: safe log calls are not flagged", () => {
     "log(`AI: ${counts.keyed} papers, ${textLength} characters`);",
     "log(message) { Zotero.debug(`Tabellify: ${message}`); }",
     "Zotero.debug(`run ${run.id}: ${quotes.length} quotes`);",
+    "log(`Tabellify: AI request ${provider} ${statusOrCode}`);",
+    "dump(\"Tabellify: started\\n\");",
+    "Cu.reportError(\"Tabellify: could not save ai-runs.json\");",
+    "Services.console.logStringMessage(`Tabellify: ${count} suggestions`);",
+    "log(`JSON.stringify is never used here`);",
+    "const n = Math.log(x);",
   ]) {
     assert.deepEqual(findSecretLogs(code), [], `false positive on: ${code}`);
   }
