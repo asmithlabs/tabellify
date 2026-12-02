@@ -57,7 +57,13 @@ var TabellifyAiProvider = (() => {
 
   /** The fixed Test-key prompt (ADR-0023 §1: "Reply with OK"; no library data). */
   const TEST_KEY_PROMPT = "Reply with OK";
-  /** Output cap for the Test-key request: tiny, so a test costs next to nothing. */
+  /**
+   * Output cap for the Test-key request: tiny, so a test costs next to nothing. 16 is
+   * OpenAI's documented minimum for `max_output_tokens` ("`minimum: 16`", Create a response,
+   * https://developers.openai.com/api/reference/resources/responses/methods/create, read
+   * 2026-12-02). A reasoning model may use all 16 on reasoning and answer `incomplete`; that
+   * is still a 2xx, which is all classifyTestKey() needs.
+   */
   const TEST_KEY_MAX_OUTPUT_TOKENS = 16;
 
   /**
@@ -172,7 +178,13 @@ var TabellifyAiProvider = (() => {
    */
   const ANTHROPIC_PAPER_EFFORT = "low";
 
-  /** Name of the structured-output schema (OpenAI requires a name; harmless elsewhere). */
+  /**
+   * Name of the structured-output schema, sent only to OpenAI as `text.format.name`. The API
+   * reference lists `name: string` (not optional) on `ResponseFormatTextJSONSchemaConfig`:
+   * "Must be a-z, A-Z, 0-9, or contain underscores and dashes, with a maximum length of 64"
+   * (Create a response, https://developers.openai.com/api/reference/resources/responses/methods/create,
+   * read 2026-12-02).
+   */
   const SCHEMA_NAME = "tabellify_suggestions";
 
   /**
@@ -434,6 +446,9 @@ var TabellifyAiProvider = (() => {
       input: [{ role: "user", content: items.map((text) => ({ type: "input_text", text })) }],
       text: { format: { type: "json_schema", name: SCHEMA_NAME, strict: true, schema: jsonCopy(ANSWER_SCHEMA) } },
       max_output_tokens: maxOut,
+      // `store` defaults to true ("response data will be stored for at least 30 days");
+      // false asks OpenAI not to keep the response for later retrieval (Create a response,
+      // read 2026-12-02).
       store: false,
     });
   }
@@ -524,6 +539,18 @@ var TabellifyAiProvider = (() => {
     return { ok: true, code: "ok", suggestions: answer.suggestions, dropped: answer.dropped, usage };
   }
 
+  /**
+   * OpenAI Responses API answer. Facts from Create a response,
+   * https://developers.openai.com/api/reference/resources/responses/methods/create (read
+   * 2026-12-02): `status` is one of `completed`, `failed`, `in_progress`, `cancelled`,
+   * `queued`, `incomplete`; `incomplete_details.reason` is one of `max_output_tokens`,
+   * `max_messages`, `content_filter`, `steered`; a `message` output item's `content` is an
+   * array of `output_text` ({ text }) and `refusal` ({ refusal }) parts. The Reasoning guide
+   * (https://developers.openai.com/api/docs/guides/reasoning) says hitting `max_output_tokens`
+   * gives `status: "incomplete"` with reason `max_output_tokens`, possibly before any visible
+   * output. Only `completed` is read for an answer; reasons other than the two mapped below
+   * are `bad-output`.
+   */
   function parseOpenai(json) {
     const usage = openaiUsage(json.usage);
     if (json.status === "incomplete") {

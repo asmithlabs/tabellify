@@ -232,6 +232,9 @@ test("AC25 (OpenAI): text.format json_schema strict, store false, max_output_tok
   });
   for (const k of ["temperature", "top_p", "user", "metadata", "tools", "previous_response_id"]) assert.equal(Object.hasOwn(body, k), false, k);
   assert.doesNotMatch(r.body, /effort/, "no effort field for OpenAI");
+  // OpenAI API reference (Create a response, read 2026-12-02): `name` is required and "Must be
+  // a-z, A-Z, 0-9, or contain underscores and dashes, with a maximum length of 64".
+  assert.match(body.text.format.name, /^[A-Za-z0-9_-]{1,64}$/);
   // Default output cap: 8,000.
   assert.equal(JSON.parse(M.buildPaperRequest("openai", { model: TEST_MODEL, paper: paperWithEverything, tags: tagsWithHints }).body).max_output_tokens, 8000);
 });
@@ -242,6 +245,9 @@ test("Test-key requests carry no effort and keep their tiny output cap", () => {
     assert.doesNotMatch(body, /effort|output_config/, provider);
     assert.match(body, /"max_(?:output_)?tokens":16/, provider);
   }
+  // 16 is OpenAI's documented minimum for `max_output_tokens` (Create a response, read
+  // 2026-12-02): a lower value would make Test key fail with a 400 for a good key.
+  assert.ok(JSON.parse(M.buildTestKeyRequest("openai", TEST_MODEL).body).max_output_tokens >= 16);
 });
 
 test("answer schema is { suggestions: [{ tag, quote, page }] }, strict-compatible", () => {
