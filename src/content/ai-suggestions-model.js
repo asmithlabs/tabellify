@@ -512,7 +512,11 @@ var TabellifyAiSuggestions = {
    * @returns {number | null}
    */
   findPage(pages, normQuote, named, budget = null, counts = null) {
-    const has = (i) => this.containsWords(pages[i], normQuote, budget, this.countsFor(pages, i, counts, budget));
+    // The budget is checked BEFORE a page's character counts are made (and charged): once
+    // it is used up, no further page is counted or searched, not even the second page of
+    // the same nearest-first step (named - d, then named + d).
+    const has = (i) => !budget?.exhausted &&
+      this.containsWords(pages[i], normQuote, budget, this.countsFor(pages, i, counts, budget));
     if (named === null) {
       for (let i = 0; i < pages.length && !budget?.exhausted; i++) if (has(i)) return i;
       return null;

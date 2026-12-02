@@ -820,3 +820,24 @@ test("ai-suggestions-model.js is pure (no Zotero, DOM, file, network, Services, 
   assert.doesNotMatch(code, /Date\.now|new Date\(/);
   assert.doesNotMatch(code, /innerHTML|insertAdjacentHTML/);
 });
+
+test("findPage: once the budget is used up, no further page is counted or charged (nearest-first loop)", () => {
+  // Five pages of 1,000 characters; the quote is on none of them. Counting one page costs
+  // 1,000 × SEARCH_COUNT_COST units. The budget covers the named page and its lower
+  // neighbour only, so the search must stop before it counts the upper neighbour.
+  const pages = Array.from({ length: 5 }, () => "x".repeat(1000));
+  const perPage = 1000 * A.SEARCH_COUNT_COST;
+  const budget = { left: perPage * 1.5 + 2000, exhausted: false };
+  const counts = pages.map(() => null);
+  assert.equal(A.findPage(pages, "zebra crossing", 2, budget, counts), null);
+  assert.equal(budget.exhausted, true);
+  assert.notEqual(counts[2], null, "the named page was counted");
+  assert.notEqual(counts[1], null, "the lower neighbour was counted (and used the budget up)");
+  assert.equal(counts[3], null, "the upper neighbour was not counted after the budget ran out");
+  assert.equal(counts[0], null);
+  assert.equal(counts[4], null);
+  // An exhausted budget counts nothing at all.
+  const none = pages.map(() => null);
+  assert.equal(A.findPage(pages, "zebra crossing", null, { left: 0, exhausted: true }, none), null);
+  assert.deepEqual(none, [null, null, null, null, null]);
+});
