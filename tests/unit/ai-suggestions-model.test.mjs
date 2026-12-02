@@ -841,3 +841,15 @@ test("findPage: once the budget is used up, no further page is counted or charge
   assert.equal(A.findPage(pages, "zebra crossing", null, { left: 0, exhausted: true }, none), null);
   assert.deepEqual(none, [null, null, null, null, null]);
 });
+
+test("check: a quote with a lone surrogate is refused as invalid; a correct surrogate pair is kept", () => {
+  const text = ["The heat index \u{1F321} was computed from daily data."];
+  for (const lone of ["\uD83C", "\uDF21", "\uDF21\uD83C"]) {
+    const r = run([{ tag: "Heat index", quote: `The heat index ${lone} was computed`, page: 1 }], text);
+    assert.equal(r.suggestions.length, 0, JSON.stringify(lone));
+    assert.equal(r.counts.invalid, 1);
+  }
+  const ok = run([{ tag: "Heat index", quote: "The heat index \u{1F321} was computed", page: 1 }], text);
+  assert.equal(ok.counts.invalid, 0);
+  assert.equal(ok.suggestions[0].verified, true);
+});

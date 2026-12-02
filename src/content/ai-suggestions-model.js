@@ -75,8 +75,8 @@
  * @property {number} kept  Suggestions returned (after merging duplicates)
  * @property {number} unknownTag  Dropped: tag not in the codebook
  * @property {number} invalid  Dropped: not an object, tag or quote not a string, empty quote,
- *   or a quote with a control character or a bidi embedding, override or isolate
- *   (FORBIDDEN_CHARS_RE)
+ *   or a quote with a control character, a bidi embedding, override or isolate, or a
+ *   lone surrogate (FORBIDDEN_CHARS_RE)
  * @property {number} quoteTooLong  Dropped: quote over LIMITS.quoteChars
  * @property {number} duplicate  Merged into an earlier suggestion
  * @property {number} unverified  Kept, but the quote was not found
@@ -247,9 +247,13 @@ var TabellifyAiSuggestions = {
    * line feed and carriage return, and the bidi embeddings, overrides and isolates
    * (U+202A–U+202E, U+2066–U+2069). Those can make the text on screen read differently from
    * the text stored (for example, reversed), so such a quote is refused, not cleaned.
+   * Also refused: a LONE SURROGATE (\p{Cs}). Characters outside the Basic Multilingual Plane
+   * (emoji, rare letters) are stored as a PAIR of UTF-16 units; one half without the other
+   * is not a character at all, and the "u" flag makes the pattern see it as one code point
+   * of category Cs (a correct pair is read as the one character it encodes, so it passes).
    */
   get FORBIDDEN_CHARS_RE() {
-    return /[\u202A-\u202E\u2066-\u2069]|(?![\t\n\r])\p{Cc}/u;
+    return /[\u202A-\u202E\u2066-\u2069]|(?![\t\n\r])\p{Cc}|\p{Cs}/u;
   },
 
   /** A letter or digit: what LIMITS.quoteMinWordChars counts. */
@@ -380,8 +384,9 @@ var TabellifyAiSuggestions = {
       // invisible format characters (soft hyphens, zero-width characters, bidi marks such as
       // U+200F, tag characters …) are removed (the normaliser ignores them on both sides
       // anyway), and a quote with a control character (C0/C1 controls other than tab and line
-      // breaks) or a bidi embedding, override or isolate (U+202A–U+202E, U+2066–U+2069) is
-      // refused as invalid: those can make the text on screen differ from the text stored.
+      // breaks), a bidi embedding, override or isolate (U+202A–U+202E, U+2066–U+2069) or a
+      // lone surrogate is refused as invalid: those can make the text on screen differ from
+      // the text stored.
       const quote = rawQuote.replace(this.STRIP_RE, "").trim();
       if (this.FORBIDDEN_CHARS_RE.test(quote)) { counts.invalid++; continue; }
 
