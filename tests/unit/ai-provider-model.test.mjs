@@ -565,7 +565,9 @@ test("AC24: timeout, cut-off output, refusal and bad output mark the paper and g
   assert.deepEqual(plain(M.nextStep({ code: "bad-output" }, 0)), { action: "next-paper", reason: "bad-output", detail: "bad-output" });
   assert.deepEqual(plain(M.nextStep({ code: "too-large" }, 0)), { action: "next-paper", reason: "bad-output", detail: "too-large" });
   assert.deepEqual(plain(M.nextStep({ code: "something-new" }, 0)), { action: "next-paper", reason: "bad-output", detail: "bad-output" });
-  assert.deepEqual(plain(M.nextStep({ code: "ok" }, 0)), { action: "accept" });
+  assert.deepEqual(plain(M.nextStep({ code: "ok" }, 0)), { action: "accept", delayMs: 1000 });
+  // The 1 s gap between requests (ADR-0026 §4) is part of the decision, whatever the retries.
+  for (let r = 0; r <= 3; r++) assert.equal(M.nextStep({ code: "ok" }, r).delayMs, M.RETRY.minGapMs);
   // Cut-off end to end (Anthropic stop_reason max_tokens).
   const d = M.nextStep(M.classify("anthropic", { kind: "response", status: 200, bodyText: anthropicBody({ stop_reason: "max_tokens" }) }), 0);
   assert.equal(d.hint, "too-many-columns");

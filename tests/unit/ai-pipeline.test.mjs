@@ -489,7 +489,7 @@ for (const [provider, body] of [["anthropic", anthropicBody()], ["openai", opena
     // The client's answer classifies as ok, and the controller accepts it.
     assert.equal(run.result.ok, true);
     assert.equal(run.classification.code, "ok");
-    assert.deepEqual(plain(run.step), { action: "accept" });
+    assert.deepEqual(plain(run.step), { action: "accept", delayMs: 1000 });
 
     // check(): unknown tag dropped, wrong page corrected, invented quote unverified.
     assert.equal(run.checked.ok, true);

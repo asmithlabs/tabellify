@@ -661,7 +661,7 @@ var TabellifyAiProvider = (() => {
    * @param {{ code: string, retryAfterSeconds?: number | null }} classification from classify()
    * @param {number} retriesDone how many retries this paper already had (0 on the first try)
    * @returns {Decision}
-   *   accept     — store the paper's suggestions and go on
+   *   accept     — store the paper's suggestions and go on after `delayMs` (the 1 s gap)
    *   retry      — wait `delayMs`, then send the same paper again
    *   next-paper — mark this paper `error` with `reason` (ADR-0024 list) and go on
    *   stop-run   — mark this paper `error` with `reason`, keep finished papers, stop
@@ -676,7 +676,9 @@ var TabellifyAiProvider = (() => {
 
     switch (code) {
       case "ok":
-        return { action: "accept" };
+        // ADR-0026 §4: one request at a time, at least minGapMs apart. The controller waits
+        // `delayMs` before it sends the next paper's request.
+        return { action: "accept", delayMs: RETRY.minGapMs };
       case "cancelled":
         return stop("cancelled", "cancelled");
       case "auth":
@@ -920,7 +922,7 @@ var TabellifyAiProvider = (() => {
  *   What the client reports (see outcomeFromClient()): an HTTP answer (any status), or how
  *   the request failed (`aborted` = the user's Cancel or the tab closing; `too-large` = body
  *   over 1 MB; `not-sent` = the client refused the request before sending it).
- * @typedef {{ action: "accept" } | { action: "retry", delayMs: number } |
+ * @typedef {{ action: "accept", delayMs: number } | { action: "retry", delayMs: number } |
  *   { action: "next-paper", reason: string, detail: string, hint?: string } |
  *   { action: "stop-run", reason: string, detail: string }} Decision
  * @typedef {{ inputTokens: { low: number, high: number }, outputTokens: { low: number, high: number },
