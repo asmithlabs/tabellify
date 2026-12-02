@@ -705,6 +705,14 @@ test("AC24: estimate = chars ÷ 4 (low) to ÷ 4 × 1.35 (high), plus the fixed p
   assert.ok(pages.inputTokens.low > base.inputTokens.low);
 });
 
+test("AC24: the estimate counts the title cut to 1,000 characters, as the request sends it", () => {
+  const est = (title) => M.estimate({ provider: "anthropic", model: "claude-sonnet-5-5", papers: [{ title, chars: 100, pages: 1 }], tags: tags1 });
+  assert.deepEqual(plain(est("t".repeat(5000))), plain(est("t".repeat(1000))));
+  assert.ok(est("t".repeat(1000)).inputTokens.low > est("t".repeat(10)).inputTokens.low);
+  const sent = M.buildPaperRequest("anthropic", { model: "claude-sonnet-5-5", paper: { title: "t".repeat(5000), pages: ["x"] }, tags: tags1 }).body;
+  assert.ok(sent.includes("t".repeat(1000)) && !sent.includes("t".repeat(1001)));
+});
+
 test("AC24: money estimate from the price table; tokens only without a price", () => {
   const e = plain(M.estimate({ provider: "anthropic", model: "claude-sonnet-5-5", papers: [{ title: "T", chars: 400000, pages: 30 }], tags: tags1 }));
   const expLow = (e.inputTokens.low * 2 + e.outputTokens.low * 10) / 1e6;

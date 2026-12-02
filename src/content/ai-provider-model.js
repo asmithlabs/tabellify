@@ -834,7 +834,11 @@ var TabellifyAiProvider = (() => {
    */
   function overheadChars(paper, tags) {
     const pages = Number.isSafeInteger(paper.pages) && paper.pages > 0 ? paper.pages : 1;
-    const title = typeof paper.title === "string" ? paper.title : "";
+    // The title is cut to TITLE_MAX here exactly as in paperTextItems(), so the estimate
+    // counts what a request really carries. (The title is sent, but it is NOT part of the
+    // text check() searches for quotes: TabellifyAiSuggestions.contextFor() takes the pages
+    // only, so a quote from the title is never verified.)
+    const title = typeof paper.title === "string" ? paper.title.slice(0, TITLE_MAX) : "";
     const fakePaper = { title, pages: new Array(pages).fill(""), pagesKnown: paper.pagesKnown };
     let extra = 0;
     const capped = Array.isArray(tags)

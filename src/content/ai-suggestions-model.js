@@ -261,6 +261,8 @@ var TabellifyAiSuggestions = {
    *   - `pagesKnown: false`: the pages joined with "\n", as the request's single
    *     "[Whole paper …]" block -> one block, pages not checked ("found-page-unchecked").
    * Like buildPaperRequest(), a page that is not a string counts as "".
+   * The paper's TITLE is sent too, but is not part of the searched text: a quote must come
+   * from the paper's pages, so a quote found only in the title stays unverified.
    * @param {{ pages: unknown[], pagesKnown?: boolean, pageCount?: number }} paperInput
    *   `pageCount` (optional, whole-text mode only): the PDF's page count, used to check the
    *   model's page number. In paged mode the page count is the number of pages.
