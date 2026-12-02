@@ -818,14 +818,35 @@ var TabellifyAiProvider = (() => {
     return out;
   }
 
-  /** Characters of everything in a paper request except the page text itself. */
+  /**
+   * The longest tag name in a tag list, in characters (0 for an empty or odd list).
+   * @param {unknown} tags
+   */
+  function longestTagName(tags) {
+    if (!Array.isArray(tags)) return 0;
+    return tags.reduce((n, t) => (isPlainObject(t) && typeof t.name === "string" ? Math.max(n, t.name.length) : n), 0);
+  }
+
+  /**
+   * Characters of everything in a paper request except the page text itself.
+   * A tag name over TAG_NAME_MAX does not throw here (planRun() reports it as a "tagName"
+   * violation, so the run cannot start): it is counted at its full length.
+   */
   function overheadChars(paper, tags) {
     const pages = Number.isSafeInteger(paper.pages) && paper.pages > 0 ? paper.pages : 1;
     const title = typeof paper.title === "string" ? paper.title : "";
     const fakePaper = { title, pages: new Array(pages).fill(""), pagesKnown: paper.pagesKnown };
-    const items = paperTextItems(fakePaper, tags);
+    let extra = 0;
+    const capped = Array.isArray(tags)
+      ? tags.map((t) => {
+        if (!isPlainObject(t) || typeof t.name !== "string" || t.name.length <= TAG_NAME_MAX) return t;
+        extra += t.name.length - TAG_NAME_MAX;
+        return { ...t, name: t.name.slice(0, TAG_NAME_MAX) };
+      })
+      : tags;
+    const items = paperTextItems(fakePaper, capped);
     // The structured-output schema is part of what the provider counts as input, too.
-    return SYSTEM_PROMPT.length + JSON.stringify(ANSWER_SCHEMA).length + items.reduce((n, s) => n + s.length, 0);
+    return SYSTEM_PROMPT.length + JSON.stringify(ANSWER_SCHEMA).length + items.reduce((n, s) => n + s.length, 0) + extra;
   }
 
   /**
@@ -868,7 +889,9 @@ var TabellifyAiProvider = (() => {
 
   /**
    * Apply the run limits before the run dialog (ADR-0026 §2): long or empty papers are
-   * skipped with a reason (ADR-0024 reasons); a run over a run-wide limit cannot start.
+   * skipped with a reason (ADR-0024 reasons); a run over a run-wide limit cannot start. A
+   * codebook tag name over TAG_NAME_MAX characters is a "tagName" violation (it is never
+   * sent cut, since the model must answer with the exact name).
    * Papers without a PDF are skipped by the controller (`no-pdf`) before this is called; it
    * passes their number as `noPdfCount`, because they are stored in the run as well: a run
    * whose sent + skipped + no-PDF papers exceed RUN_FILE_PAPERS_MAX is refused ("runPapers").
@@ -892,6 +915,9 @@ var TabellifyAiProvider = (() => {
     });
     const est = estimate({ provider, model, papers: send.map((i) => papers[i]), tags, limits: lim });
     const violations = [];
+    // A codebook tag name longer than a request may carry (buildPaperRequest() would throw).
+    const tagName = longestTagName(tags);
+    if (tagName > TAG_NAME_MAX) violations.push({ limit: "tagName", value: tagName, max: TAG_NAME_MAX });
     if (send.length > lim.papersPerRun) violations.push({ limit: "papersPerRun", value: send.length, max: lim.papersPerRun });
     if (est.inputTokens.high > lim.inputTokensPerRun) {
       violations.push({ limit: "inputTokensPerRun", value: est.inputTokens.high, max: lim.inputTokensPerRun });

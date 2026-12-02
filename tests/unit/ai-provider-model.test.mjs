@@ -673,6 +673,21 @@ test("AC24: user limits can be lowered, never exceed the hard maximum", () => {
 
 const tags1 = [{ name: "Heat index" }];
 
+test("planRun / estimate: a tag name over 200 characters is a tagName violation, not an exception", () => {
+  const long = [{ name: "Heat index" }, { name: "x".repeat(201) }];
+  const papers = [{ chars: 1000, pages: 2 }];
+  const e = M.estimate({ provider: "anthropic", model: "claude-sonnet-5-5", papers, tags: long });
+  // Counted at full length: one character more than a 200-character name.
+  const at200 = M.estimate({ provider: "anthropic", model: "claude-sonnet-5-5", papers, tags: [{ name: "Heat index" }, { name: "x".repeat(200) }] });
+  assert.ok(e.inputTokens.low >= at200.inputTokens.low);
+  const plan = plain(M.planRun({ provider: "anthropic", model: "claude-sonnet-5-5", papers, tags: long, noPdfCount: 0 }));
+  assert.equal(plan.ok, false);
+  assert.deepEqual(plan.violations, [{ limit: "tagName", value: 201, max: 200 }]);
+  assert.equal(M.planRun({ provider: "anthropic", model: "claude-sonnet-5-5", papers, tags: [{ name: "x".repeat(200) }], noPdfCount: 0 }).ok, true);
+  // Building the request still refuses it (a programming-error guard).
+  assert.throws(() => M.buildPaperRequest("anthropic", { model: "claude-sonnet-5-5", paper: { pages: ["x"] }, tags: long }), /ai-tag-too-long/);
+});
+
 test("AC24: estimate = chars ÷ 4 (low) to ÷ 4 × 1.35 (high), plus the fixed prompt", () => {
   const base = M.estimate({ provider: "anthropic", model: "claude-sonnet-5-5", papers: [{ title: "T", chars: 0, pages: 1 }], tags: tags1 });
   const more = M.estimate({ provider: "anthropic", model: "claude-sonnet-5-5", papers: [{ title: "T", chars: 40000, pages: 1 }], tags: tags1 });
