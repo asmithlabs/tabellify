@@ -382,6 +382,34 @@ test("contract: model ID rule is the same in the provider model and the runs mod
   assert.equal(P.MODEL_ID_RE.flags, Runs.MODEL_PATTERN.flags);
 });
 
+test("contract: every curated model (both providers) can be stored, sent and priced (ADR-0026 §1, §3)", () => {
+  for (const p of P.PROVIDERS) {
+    const ids = [...P.curatedModels(p)];
+    assert.ok(ids.length > 0, `${p} has a curated list`);
+    assert.ok(ids.includes(P.defaultModel(p)), `${p} default is in its list`);
+    for (const model of ids) {
+      // The runs model stores the model ID with each run.
+      const h = Runs.setHint(Runs.emptyData(), "Heat index", HINT);
+      const r = Runs.addRun(h.data, { provider: p, model, collectionKey: "1/ABCD2345", codebookId: "c1", tags: TAGS }, NOW);
+      assert.equal(r.ok, true, `${p} ${model}: addRun ${r.error}`);
+      const tags = tagInputs(r.data);
+      // The client accepts both requests unchanged.
+      for (const d of [
+        P.buildTestKeyRequest(p, model),
+        P.buildPaperRequest(p, { model, paper: { title: PAPER.title, pages: PAPER.pages }, tags }),
+      ]) {
+        assert.ok(Client.cleanRequest(d), `${p} ${model}: refused`);
+        assert.equal(JSON.parse(d.body).model, model);
+      }
+      // The run dialog gets a money figure with a date and a source link.
+      const est = P.estimate({ provider: p, model, papers: [{ title: PAPER.title, chars: 20000, pages: 3 }], tags });
+      assert.ok(est.cost && est.cost.high > est.cost.low && est.cost.low > 0, `${p} ${model}: priced`);
+      assert.match(est.cost.asOf, /^\d{4}-\d{2}-\d{2}$/);
+      assert.match(est.cost.sourceUrl, /^https:\/\//);
+    }
+  }
+});
+
 test("contract: suggestion limits and decisions agree between the suggestions and runs models (ADR-0024 §2)", () => {
   assert.equal(S.LIMITS.quoteChars, Runs.LIMITS.quote);
   assert.equal(S.LIMITS.suggestionsPerPaper, Runs.LIMITS.suggestions);

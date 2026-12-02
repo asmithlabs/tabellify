@@ -22,7 +22,8 @@ const M = sandbox.TabellifyAiProvider;
 // Objects made inside the sandbox have different prototypes; compare as plain JSON values.
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
-// A made-up model ID for OpenAI tests: no real OpenAI model name is verified (see the file).
+// A made-up model ID for OpenAI tests that must not depend on the curated list or prices
+// (an "Other model ID…" the price table does not know).
 const TEST_MODEL = "test-model-1";
 
 // ---------------------------------------------------------------------------------------------
@@ -47,20 +48,26 @@ test("model ID regex (ADR-0026 §1)", () => {
   assert.equal(M.MODEL_ID_RE.source, "^[A-Za-z0-9._:-]{1,100}$");
 });
 
-test("curated models: Anthropic default Sonnet, OpenAI list empty (unverified)", () => {
+test("curated models: Anthropic default Sonnet, OpenAI default GPT-6.2 Sol (ADR-0026 §1)", () => {
   assert.deepEqual(plain(M.curatedModels("anthropic")), ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"]);
   assert.equal(M.defaultModel("anthropic"), "claude-sonnet-5-5");
   assert.equal(M.hasDefaultModel("anthropic"), true);
-  assert.deepEqual(plain(M.curatedModels("openai")), []);
-  assert.equal(M.defaultModel("openai"), null);
-  assert.equal(M.hasDefaultModel("openai"), false);
-  assert.match(source, /UNVERIFIED: to be filled from https:\/\/platform\.openai\.com\/docs\/models before release/);
+  // OpenAI Models page, as of 2026-12-02: default first, then stronger, then cheaper.
+  assert.deepEqual(plain(M.curatedModels("openai")), ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-luna"]);
+  assert.equal(M.defaultModel("openai"), "gpt-6.2-sol");
+  assert.equal(M.hasDefaultModel("openai"), true);
+  assert.doesNotMatch(source, /UNVERIFIED/, "no unverified provider facts left in this file");
+  // Exactly one default per provider, and every curated model has a dated price row.
+  for (const p of M.PROVIDERS) {
+    assert.equal(M.CURATED_MODELS[p].filter((m) => m.default).length, 1, p);
+    for (const id of M.curatedModels(p)) assert.ok(M.priceFor(p, id), `${p} ${id} has a price`);
+  }
   assert.throws(() => M.curatedModels("other"));
   // Every curated ID passes the regex.
   for (const p of M.PROVIDERS) for (const id of M.curatedModels(p)) assert.ok(M.isValidModelId(id));
 });
 
-test("dated price table (Anthropic as of 2026-11-03; OpenAI empty)", () => {
+test("dated price table (Anthropic as of 2026-11-03; OpenAI as of 2026-12-02)", () => {
   const sonnet = plain(M.priceFor("anthropic", "claude-sonnet-5-5"));
   assert.deepEqual(sonnet, {
     asOf: "2026-11-03",
@@ -77,7 +84,15 @@ test("dated price table (Anthropic as of 2026-11-03; OpenAI empty)", () => {
   assert.equal(M.priceFor("anthropic", "unknown-model"), null);
   assert.equal(M.priceFor("anthropic", "__proto__"), null);
   assert.equal(M.priceFor("openai", TEST_MODEL), null);
-  assert.deepEqual(plain(M.PRICING.openai.models), {});
+  assert.equal(M.priceFor("openai", "__proto__"), null);
+  // https://developers.openai.com/api/docs/pricing, Standard, read 2026-12-02 (USD per 1M
+  // tokens; short context <= 272K input tokens, long context above).
+  const openai = (id) => plain(M.priceFor("openai", id));
+  const src = { asOf: "2026-12-02", sourceUrl: "https://developers.openai.com/api/docs/pricing" };
+  assert.deepEqual(openai("gpt-6.2-sol"), { ...src, input: 2, output: 10, longPrompt: { overInputTokens: 272000, input: 4, output: 15 } });
+  assert.deepEqual(openai("gpt-6.2-astra"), { ...src, input: 8, output: 40, longPrompt: { overInputTokens: 272000, input: 16, output: 60 } });
+  assert.deepEqual(openai("gpt-6-luna"), { ...src, input: 0.1, output: 0.5, longPrompt: { overInputTokens: 272000, input: 0.2, output: 0.75 } });
+  assert.deepEqual(Object.keys(M.PRICING.openai.models).sort(), ["gpt-6-luna", "gpt-6.2-astra", "gpt-6.2-sol"]);
 });
 
 test("auth header contract: the client adds the key; this model defines no key header", () => {
@@ -748,7 +763,13 @@ test("AC24: money estimate from the price table; tokens only without a price", (
   assert.equal(e.cost.asOf, "2026-11-03");
   assert.equal(e.cost.sourceUrl, "https://platform.claude.com/docs/en/about-claude/pricing");
   assert.ok(e.cost.high > e.cost.low);
-  // OpenAI and unknown models: tokens only (ADR-0026 §3).
+  // A curated OpenAI model gets a money figure from OpenAI's dated table.
+  const sol = plain(M.estimate({ provider: "openai", model: "gpt-6.2-sol", papers: [{ title: "T", chars: 400000, pages: 30 }], tags: tags1 }));
+  assert.ok(Math.abs(sol.cost.low - (sol.inputTokens.low * 2 + sol.outputTokens.low * 10) / 1e6) < 1e-12);
+  assert.ok(Math.abs(sol.cost.high - (sol.inputTokens.high * 2 + sol.outputTokens.high * 10) / 1e6) < 1e-12);
+  assert.equal(sol.cost.asOf, "2026-12-02");
+  assert.equal(sol.cost.sourceUrl, "https://developers.openai.com/api/docs/pricing");
+  // A typed OpenAI model and unknown models: tokens only (ADR-0026 §3).
   const o = M.estimate({ provider: "openai", model: TEST_MODEL, papers: [{ chars: 1000, pages: 1 }], tags: tags1 });
   assert.equal(o.cost, null);
   assert.ok(o.inputTokens.high > 0);
@@ -765,6 +786,18 @@ test("AC24: Haiku long-prompt tier is used when a paper's high estimate exceeds 
   assert.ok(big.inputTokens.high > 100000 && big.inputTokens.low < 100000);
   assert.ok(Math.abs(big.cost.low - (big.inputTokens.low * 0.5 + big.outputTokens.low * 2.5) / 1e6) < 1e-12);
   assert.ok(Math.abs(big.cost.high - (big.inputTokens.high * 0.5 + big.outputTokens.high * 2.5) / 1e6) < 1e-12);
+});
+
+test("AC24: OpenAI long-context tier is used when a paper's high estimate exceeds 272K tokens", () => {
+  // The hard limit (600,000 characters) keeps a real paper under the tier; estimate() itself
+  // prices whatever it is given, so the tier is tested directly.
+  const small = plain(M.estimate({ provider: "openai", model: "gpt-6-luna", papers: [{ chars: 600000, pages: 100 }], tags: tags1 }));
+  assert.ok(small.inputTokens.high < 272000);
+  assert.ok(Math.abs(small.cost.high - (small.inputTokens.high * 0.1 + small.outputTokens.high * 0.5) / 1e6) < 1e-12);
+  const big = plain(M.estimate({ provider: "openai", model: "gpt-6-luna", papers: [{ chars: 820000, pages: 40 }], tags: tags1 }));
+  assert.ok(big.inputTokens.high > 272000 && big.inputTokens.low < 272000);
+  assert.ok(Math.abs(big.cost.low - (big.inputTokens.low * 0.2 + big.outputTokens.low * 0.75) / 1e6) < 1e-12);
+  assert.ok(Math.abs(big.cost.high - (big.inputTokens.high * 0.2 + big.outputTokens.high * 0.75) / 1e6) < 1e-12);
 });
 
 test("AC24: planRun skips long or empty papers and refuses a run over a run limit", () => {

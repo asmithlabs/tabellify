@@ -22,7 +22,8 @@
  * `retry-after`) takes it as a parameter.
  *
  * Model and price facts: Anthropic IDs and prices from the Anthropic pricing page, checked
- * 2026-11-03 (see PRICING). OpenAI: NOTHING verified yet (see CURATED_MODELS.openai).
+ * 2026-11-03; OpenAI IDs and prices from OpenAI's Models and Pricing pages, checked 2026-12-02
+ * (see PRICING).
  *
  * Why this lives in src/content/ and not src/modules/: only src/content/ has a chrome:// URL
  * the workspace document can load a script from (see the top of workspace.js).
@@ -77,11 +78,17 @@ var TabellifyAiProvider = (() => {
       Object.freeze({ id: "claude-opus-5-5", default: false }),
       Object.freeze({ id: "claude-haiku-5-5", default: false }),
     ]),
-    // UNVERIFIED: to be filled from https://platform.openai.com/docs/models before release
-    // (owner open question). The OpenAI docs could not be reached when this was written, so
-    // there is deliberately no OpenAI model ID here. OpenAI users type one with
-    // "Other model ID…" (checked by MODEL_ID_RE); the estimate then shows tokens only.
-    openai: Object.freeze([]),
+    // Source: https://developers.openai.com/api/docs/models (as of 2026-12-02; the old
+    // platform.openai.com/docs/models address redirects there). The page's three "Featured"
+    // price points: GPT-6.2 Sol "to balance intelligence and cost" (default), GPT-6.2 Astra
+    // "our flagship model", GPT-6 Luna "for cost-sensitive, high-volume workloads". Each
+    // model page lists the Responses endpoint (`v1/responses`) as Supported and
+    // `structured_outputs` under "Supported features".
+    openai: Object.freeze([
+      Object.freeze({ id: "gpt-6.2-sol", default: true }),
+      Object.freeze({ id: "gpt-6.2-astra", default: false }),
+      Object.freeze({ id: "gpt-6-luna", default: false }),
+    ]),
   });
 
   /**
@@ -106,8 +113,32 @@ var TabellifyAiProvider = (() => {
         }),
       }),
     }),
-    // UNVERIFIED: no OpenAI prices until the OpenAI model list is filled (see CURATED_MODELS).
-    openai: Object.freeze({ asOf: null, sourceUrl: null, models: Object.freeze({}) }),
+    // Standard pricing, "Short context" and "Long context" input / output columns. The page:
+    // "Short context: ≤272K input tokens. Long context: >272K input tokens." Each model page:
+    // "more than 272K input tokens … input … rates double and output costs 1.5 times the
+    // short-context rate for the full request". 272K is read as 272,000 (the lower reading,
+    // so the estimate switches tier no later than OpenAI does).
+    openai: Object.freeze({
+      asOf: "2026-12-02",
+      sourceUrl: "https://developers.openai.com/api/docs/pricing",
+      models: Object.freeze({
+        "gpt-6.2-sol": Object.freeze({
+          input: 2.0,
+          output: 10.0,
+          longPrompt: Object.freeze({ overInputTokens: 272000, input: 4.0, output: 15.0 }),
+        }),
+        "gpt-6.2-astra": Object.freeze({
+          input: 8.0,
+          output: 40.0,
+          longPrompt: Object.freeze({ overInputTokens: 272000, input: 16.0, output: 60.0 }),
+        }),
+        "gpt-6-luna": Object.freeze({
+          input: 0.1,
+          output: 0.5,
+          longPrompt: Object.freeze({ overInputTokens: 272000, input: 0.2, output: 0.75 }),
+        }),
+      }),
+    }),
   });
 
   /**
@@ -326,7 +357,7 @@ var TabellifyAiProvider = (() => {
     return defaultModel(provider) !== null;
   }
 
-  /** @returns {string | null} the curated default model ID, or null (OpenAI today) */
+  /** @returns {string | null} the curated default model ID, or null when a provider has none */
   function defaultModel(provider) {
     assertProvider(provider);
     return CURATED_MODELS[provider].find((m) => m.default)?.id ?? null;

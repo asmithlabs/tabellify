@@ -118,8 +118,8 @@ const NAMESPACE_URLS = ["http://www.w3.org/1999/xhtml", "http://www.mozilla.org/
  * Web addresses allowed in code (comments removed) outside NETWORK_FILE, per file. Each is
  * DATA that Tabellify itself never requests:
  * - ai-provider-model.js: the two endpoints, which it hands to ai-client.js (the client
- *   checks them against its own base URLs), and the price table's source page, shown to
- *   the user as a link in the run dialog (ADR-0026 §3);
+ *   checks them against its own base URLs), and the price tables' source pages (one per
+ *   provider), shown to the user as a link in the run dialog (ADR-0026 §3);
  * - manifest.json: the update manifest, fetched by Zotero's add-on updater, not by
  *   Tabellify's code.
  */
@@ -128,6 +128,7 @@ const URL_ALLOWLIST = {
     "https://api.anthropic.com/v1/messages",
     "https://api.openai.com/v1/responses",
     "https://platform.claude.com/docs/en/about-claude/pricing",
+    "https://developers.openai.com/api/docs/pricing",
   ],
   "manifest.json": ["https://raw.githubusercontent.com/asmithlabs/tabellify/main/updates.json"],
 };
