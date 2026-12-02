@@ -347,6 +347,29 @@ test("AC19: check drops empty quotes and entries of the wrong type", () => {
   assert.equal(r.counts.invalid, 9);
 });
 
+test("check: a quote with control, bidi or other format characters is refused as invalid", () => {
+  const base = "The heat index was computed";
+  const text = [base + " from daily data."];
+  for (const bad of ["\u202E", "\u202A", "\u202D", "\u2066", "\u2067", "\u2068", "\u2069", "\u200E", "\u200F",
+    "\u061C", "\u0000", "\u0007", "\u001B", "\u007F", "\u0085", "\u2062", "\u{E0041}"]) {
+    const r = run([{ tag: "Heat index", quote: `The heat ${bad}index was computed`, page: 1 }], text);
+    assert.equal(r.suggestions.length, 0, `U+${bad.codePointAt(0).toString(16)}`);
+    assert.equal(r.counts.invalid, 1);
+  }
+  // Tab and line breaks are ordinary white space.
+  const ws = run([{ tag: "Heat index", quote: "The heat\tindex was\r\ncomputed", page: 1 }], text);
+  assert.equal(ws.suggestions[0].verified, true);
+});
+
+test("check: zero-width characters and soft hyphens are removed from the stored quote", () => {
+  const text = ["The heat index was computed from daily data."];
+  const r = run([{ tag: "Heat index", quote: "\uFEFFThe heat\u200B in\u00ADdex\u2060 was\u200C com\u200Dputed", page: 1 }], text);
+  assert.equal(r.suggestions[0].quote, "The heat index was computed");
+  assert.equal(r.suggestions[0].verified, true);
+  // Only invisible characters: an empty quote.
+  assert.equal(run([{ tag: "Heat index", quote: "\u200B\uFEFF", page: 1 }], text).counts.invalid, 1);
+});
+
 test("AC19: check merges exact duplicates (same tag, same normalised quote) into the first", () => {
   const r = run([
     { tag: "Heat index", quote: "The heat index was computed", page: 2 },

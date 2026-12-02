@@ -42,7 +42,8 @@
  * @typedef {object} Suggestion  One checked suggestion (ADR-0024 §1, without `id`: the
  *   ai-runs model gives ids when it stores a paper's suggestions).
  * @property {string} tag  The run's tag name, exactly as in the codebook
- * @property {string} quote  The model's quote, trimmed (at most 1,000 UTF-16 units)
+ * @property {string} quote  The model's quote, trimmed, without zero-width characters or
+ *   soft hyphens (at most 1,000 UTF-16 units)
  * @property {number | null} pageIndex  0-based page; null when unknown
  * @property {boolean} pageChecked  true when the paper text had pages, so the page was
  *   checked (or corrected) by the quote search; false for a single block of text, where the
@@ -63,7 +64,8 @@
  * @property {number} received  Entries in the model's `suggestions` array
  * @property {number} kept  Suggestions returned (after merging duplicates)
  * @property {number} unknownTag  Dropped: tag not in the codebook
- * @property {number} invalid  Dropped: not an object, tag or quote not a string, empty quote
+ * @property {number} invalid  Dropped: not an object, tag or quote not a string, empty quote,
+ *   or a quote with a control or format character (FORBIDDEN_CHARS_RE)
  * @property {number} quoteTooLong  Dropped: quote over LIMITS.quoteChars
  * @property {number} duplicate  Merged into an earlier suggestion
  * @property {number} unverified  Kept, but the quote was not found
@@ -159,6 +161,17 @@ var TabellifyAiSuggestions = {
       .trim();
   },
 
+  /** Zero-width characters and the soft hyphen: removed from a stored quote. */
+  INVISIBLE_RE: /[\u00AD\u200B-\u200D\u2060\uFEFF]/g,
+
+  /**
+   * Characters a stored quote may not contain: control characters (\p{Cc}) other than tab,
+   * line feed and carriage return, and every format character (\p{Cf}: bidi marks,
+   * embeddings, overrides and isolates, invisible operators, tag characters …). Applied
+   * after INVISIBLE_RE has removed the harmless ones.
+   */
+  FORBIDDEN_CHARS_RE: /(?![\t\n\r])[\p{Cc}\p{Cf}]/u,
+
   /** Ligature characters and their letters (ADR-0024 §3.3). */
   LIGATURES: { "\uFB00": "ff", "\uFB01": "fi", "\uFB02": "fl", "\uFB03": "ffi", "\uFB04": "ffl" },
 
@@ -251,8 +264,16 @@ var TabellifyAiSuggestions = {
       const tag = tagByClean.get(this.cleanTag(rawTag));
       if (tag === undefined) { counts.unknownTag++; continue; }
 
+      // The stored quote is shown to the user, so invisible characters are handled first:
+      // zero-width characters and soft hyphens are removed (the normaliser ignores them on
+      // both sides anyway), and a quote with any other control or format character (C0/C1
+      // controls other than tab and line breaks, bidi marks and overrides such as U+202E,
+      // U+2066–U+2069, U+200E/F, U+061C, invisible "tag" characters …) is refused as
+      // invalid: such characters can make the text on screen differ from the text stored.
+      const quote = rawQuote.replace(this.INVISIBLE_RE, "").trim();
+      if (this.FORBIDDEN_CHARS_RE.test(quote)) { counts.invalid++; continue; }
+
       // 3.3: 1–1,000 characters; longer quotes are refused, not cut.
-      const quote = rawQuote.trim();
       if (quote.length > this.LIMITS.quoteChars) { counts.quoteTooLong++; continue; }
       const normQuote = this.normalizeQuote(quote);
       if (normQuote === "") { counts.invalid++; continue; }
