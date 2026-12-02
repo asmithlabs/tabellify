@@ -176,8 +176,8 @@ test("check: a quote on the named page stays there even if it is on other pages 
 });
 
 test("check: a quote on several other pages goes to the nearest one; without a valid page, to the first", () => {
-  const pages = ["alpha beta", "x", "x", "x", "alpha beta", "x", "x"];
-  const ask = (page) => A.check(JSON.stringify({ suggestions: [{ tag: "Temperature", quote: "alpha beta", page }] }), { tags: TAGS, text: pages });
+  const pages = ["alpha beta gamma delta", "x", "x", "x", "alpha beta gamma delta", "x", "x"];
+  const ask = (page) => A.check(JSON.stringify({ suggestions: [{ tag: "Temperature", quote: "alpha beta gamma delta", page }] }), { tags: TAGS, text: pages });
   assert.equal(ask(6).suggestions[0].pageIndex, 4);
   assert.equal(ask(3).suggestions[0].pageIndex, 0, "a tie goes to the earlier page");
   const none = ask(undefined);
@@ -203,6 +203,47 @@ test("check: quotes are case-sensitive (ADR-0024 lists no case folding)", () => 
 test("check: a quote that spans two pages is looked for within one page only (unverified)", () => {
   const r = run([{ tag: "Temperature", quote: "the staff's routines. 2. Methods", page: 1 }], PAGES);
   assert.equal(r.suggestions[0].verified, false);
+});
+
+test("check: a quote shorter than 15 normalised characters is kept but never verified (counted as tooShort)", () => {
+  assert.equal(A.LIMITS.quoteMinChars, 15);
+  const text = ["It was too late. a b c", "fourteen chars x"];
+  const r = run([
+    { tag: "Heat index", quote: "a", page: 1 },
+    { tag: "Heat index", quote: "ate", page: 1 },
+    { tag: "Heat index", quote: "fourteen chars", page: 2 }, // 14: found, but too short
+    { tag: "Temperature", quote: "  It  was too late.  ", page: 1 }, // 16 after normalising
+  ], text);
+  const v = Object.fromEntries(r.suggestions.map((s) => [s.quote, s.verified]));
+  assert.deepEqual(v, { a: false, ate: false, "fourteen chars": false, "It  was too late.": true });
+  assert.equal(r.counts.tooShort, 3);
+  assert.equal(r.counts.unverified, 0, "too short is counted apart from not found");
+  // The model's valid page is kept for a short quote.
+  assert.equal(r.suggestions[2].pageIndex, 1);
+  // Short quotes are never bulk-accepted.
+  const bulk = A.acceptAllVerified({ suggestions: r.suggestions }, NOW);
+  assert.equal(bulk.changed, 1);
+  // Same rule in whole-text mode.
+  assert.equal(run([{ tag: "Heat index", quote: "ate", page: 1 }], text.join("\n")).suggestions[0].verified, false);
+});
+
+test("check: a quote must match on word boundaries (not inside a longer word)", () => {
+  const text = ["We stayed out too late in the evening of the heatwave days, unheated."];
+  const ask = (quote, t = text) => run([{ tag: "Heat index", quote, page: 1 }], t).suggestions[0].verified;
+  assert.equal(ask("ate in the evening of"), false, "starts inside 'late'");
+  assert.equal(ask("too late in the evening of the heat"), false, "ends inside 'heatwave'");
+  assert.equal(ask("too late in the evening of the heatwave"), true);
+  assert.equal(ask("heatwave days, unheat"), false);
+  assert.equal(ask("heatwave days, unheated."), true, "a quote that ends with punctuation needs no boundary after it");
+  assert.equal(ask("(heat index was high)", ["The values (heat index was high)x were"]), true, "punctuation edges need no boundary");
+  // A later occurrence on a boundary still counts.
+  assert.equal(ask("late in the evening", ["sublate in the evening, and late in the evening."]), true);
+  // Digits are word characters too; whole-text mode uses the same rule.
+  assert.equal(ask("12 heat days in total", ["312 heat days in total"]), false);
+  assert.equal(ask("12 heat days in total", "312 heat days in total"), false);
+  assert.equal(ask("12 heat days in total", "with 12 heat days in total"), true);
+  // Letters outside the Basic Latin block are letters as well.
+  assert.equal(ask("über die Hitzewelle", ["Darüber die Hitzewelle"]), false);
 });
 
 test("AC19 (3.4): a page that is not an integer within the page count is ignored", () => {
@@ -394,7 +435,7 @@ test("AC19 (3.1): an answer that is not JSON of the agreed shape is bad-output",
 
 test("AC19 (3.1): an empty suggestions list is a good answer with nothing in it", () => {
   const r = A.check("{\"suggestions\": []}", { tags: TAGS, text: PAGES });
-  assert.deepEqual(plain(r), { ok: true, suggestions: [], counts: { received: 0, kept: 0, unknownTag: 0, invalid: 0, quoteTooLong: 0, duplicate: 0, unverified: 0, pageCorrected: 0 } });
+  assert.deepEqual(plain(r), { ok: true, suggestions: [], counts: { received: 0, kept: 0, unknownTag: 0, invalid: 0, quoteTooLong: 0, duplicate: 0, unverified: 0, tooShort: 0, pageCorrected: 0 } });
 });
 
 test("AC19 (3.1, P5): an answer over 1 MB (UTF-8 bytes) is bad-output / too-large", () => {
@@ -440,7 +481,7 @@ test("check: a wrong context is refused as bad-context (a programming error)", (
 });
 
 test("check does not change its inputs", () => {
-  const answer = frozen({ suggestions: [{ tag: "Heat index", quote: "The heat index", page: 1 }] });
+  const answer = frozen({ suggestions: [{ tag: "Heat index", quote: "The heat index was computed", page: 1 }] });
   const r = A.check(answer, frozen({ tags: [...TAGS], text: [...PAGES] }));
   assert.equal(r.ok, true);
   assert.equal(r.suggestions[0].pageIndex, 1);

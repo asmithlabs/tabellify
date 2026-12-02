@@ -67,6 +67,8 @@
  * @property {number} quoteTooLong  Dropped: quote over LIMITS.quoteChars
  * @property {number} duplicate  Merged into an earlier suggestion
  * @property {number} unverified  Kept, but the quote was not found
+ * @property {number} tooShort  Kept, unverified: the normalised quote is shorter than
+ *   LIMITS.quoteMinChars, so it was not looked for (not counted in `unverified`)
  * @property {number} pageCorrected  Kept, quote found on another page than the model said
  *
  * @typedef {{ ok: true, suggestions: Suggestion[], counts: CheckCounts }
@@ -81,8 +83,11 @@ var TabellifyAiSuggestions = {
   /**
    * Limits (ADR-0024 §2–§3). Lengths are in UTF-16 units (as `String.length` counts them);
    * the answer size is in UTF-8 bytes, as it arrives over the network.
+   * `quoteMinChars`: a quote shorter than this (after normalising) is never VERIFIED. A
+   * quote such as "a" or "the" is found in almost any paper, so finding it proves nothing;
+   * such a quote is kept, unverified, and counted as `tooShort`.
    */
-  LIMITS: { quoteChars: 1000, suggestionsPerPaper: 200, responseBytes: 1000000 },
+  LIMITS: { quoteChars: 1000, suggestionsPerPaper: 200, responseBytes: 1000000, quoteMinChars: 15 },
 
   /** Page numbers in the model's answer start at 1 ("page": 1 is the first page). */
   MODEL_FIRST_PAGE: 1,
@@ -230,7 +235,7 @@ var TabellifyAiSuggestions = {
     const pages = paged ? text.map((p) => this.normalizeQuote(p)) : [this.normalizeQuote(text)];
     const knownPageCount = paged ? text.length : pageCount;
 
-    const counts = { received: entries.length, kept: 0, unknownTag: 0, invalid: 0, quoteTooLong: 0, duplicate: 0, unverified: 0, pageCorrected: 0 };
+    const counts = { received: entries.length, kept: 0, unknownTag: 0, invalid: 0, quoteTooLong: 0, duplicate: 0, unverified: 0, tooShort: 0, pageCorrected: 0 };
     /** @type {Map<string, Suggestion>} */
     const byKey = new Map();
 
@@ -260,17 +265,22 @@ var TabellifyAiSuggestions = {
       if (byKey.has(key)) { counts.duplicate++; continue; }
 
       let pageIndex = named;
-      let verified;
-      if (paged) {
-        const found = this.findPage(pages, normQuote, named);
-        verified = found !== null;
-        if (verified && named !== null && found !== named) counts.pageCorrected++;
-        // Not found: keep the model's (valid) page so the user can look; it is unverified.
-        if (verified) pageIndex = found;
+      let verified = false;
+      if (normQuote.length < this.LIMITS.quoteMinChars) {
+        // Too short to prove anything: kept, never verified (so never bulk-accepted).
+        counts.tooShort++;
       } else {
-        verified = pages[0].includes(normQuote);
+        if (paged) {
+          const found = this.findPage(pages, normQuote, named);
+          verified = found !== null;
+          if (verified && named !== null && found !== named) counts.pageCorrected++;
+          // Not found: keep the model's (valid) page so the user can look; it is unverified.
+          if (verified) pageIndex = found;
+        } else {
+          verified = this.containsWords(pages[0], normQuote);
+        }
+        if (!verified) counts.unverified++;
       }
-      if (!verified) counts.unverified++;
 
       byKey.set(key, {
         tag,
@@ -349,14 +359,39 @@ var TabellifyAiSuggestions = {
    * @returns {number | null}
    */
   findPage(pages, normQuote, named) {
-    if (named !== null && pages[named].includes(normQuote)) return named;
+    if (named !== null && this.containsWords(pages[named], normQuote)) return named;
     let best = null;
     for (let i = 0; i < pages.length; i++) {
-      if (!pages[i].includes(normQuote)) continue;
+      if (i === named || !this.containsWords(pages[i], normQuote)) continue;
       if (named === null) return i;
       if (best === null || Math.abs(i - named) < Math.abs(best - named)) best = i;
     }
     return best;
+  },
+
+  /**
+   * Whether `text` contains `quote` on WORD BOUNDARIES: where the quote starts with a letter,
+   * digit or combining mark, the character before the match must not be one, and likewise
+   * after the match where the quote ends with one. So "ate" is not found in "too late", and
+   * "heat" is not found in "heated"; "heat index" is found in "(heat index)". Both texts are
+   * normalised already.
+   * @param {string} text
+   * @param {string} quote
+   * @returns {boolean}
+   */
+  containsWords(text, quote) {
+    const word = /[\p{L}\p{N}\p{M}]/u;
+    if (quote === "") return false;
+    // First and last CHARACTER (a code point: an emoji or a rare letter is two UTF-16 units).
+    const checkBefore = word.test(String.fromCodePoint(quote.codePointAt(0)));
+    const checkAfter = word.test([...quote.slice(-2)].pop());
+    for (let at = text.indexOf(quote); at !== -1; at = text.indexOf(quote, at + 1)) {
+      const end = at + quote.length;
+      if (checkBefore && at > 0 && /[\p{L}\p{N}\p{M}]$/u.test(text.slice(Math.max(0, at - 2), at))) continue;
+      if (checkAfter && end < text.length && /^[\p{L}\p{N}\p{M}]/u.test(text.slice(end, end + 2))) continue;
+      return true;
+    }
+    return false;
   },
 
   /**

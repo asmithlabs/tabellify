@@ -494,7 +494,7 @@ for (const [provider, body] of [["anthropic", anthropicBody()], ["openai", opena
     // check(): unknown tag dropped, wrong page corrected, invented quote unverified.
     assert.equal(run.checked.ok, true);
     assert.deepEqual(plain(run.checked.counts), {
-      received: 4, kept: 3, unknownTag: 1, invalid: 0, quoteTooLong: 0, duplicate: 0, unverified: 1, pageCorrected: 1,
+      received: 4, kept: 3, unknownTag: 1, invalid: 0, quoteTooLong: 0, duplicate: 0, unverified: 1, tooShort: 0, pageCorrected: 1,
     });
     const byTag = Object.fromEntries(run.checked.suggestions.map((s) => [s.tag, s]));
     assert.equal(byTag["Heat index"].pageIndex, 1, "model page 2 -> pageIndex 1 (0-based)");
