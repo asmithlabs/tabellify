@@ -530,8 +530,8 @@ for (const [provider, body] of [["anthropic", anthropicBody()], ["openai", opena
     assert.equal(paper.itemKey, PAPER.itemKey);
     assert.equal(paper.status, "done");
     assert.deepEqual(
-      plain(paper.suggestions.map(({ tag, quote, pageIndex, verified, decision, decidedAt, annotationKey }) => ({ tag, quote, pageIndex, verified, decision, decidedAt, annotationKey }))),
-      plain(run.checked.suggestions.map(({ tag, quote, pageIndex, verified, decision, decidedAt, annotationKey }) => ({ tag, quote, pageIndex, verified, decision, decidedAt, annotationKey }))),
+      plain(paper.suggestions.map(({ tag, quote, pageIndex, checkState, verified, decision, decidedAt, annotationKey }) => ({ tag, quote, pageIndex, checkState, verified, decision, decidedAt, annotationKey }))),
+      plain(run.checked.suggestions.map(({ tag, quote, pageIndex, checkState, verified, decision, decidedAt, annotationKey }) => ({ tag, quote, pageIndex, checkState, verified, decision, decidedAt, annotationKey }))),
     );
     // Nothing beyond ADR-0024 §1 is stored: no page text, title, prompt or key.
     const json = JSON.stringify(run.saved.data);
@@ -621,7 +621,7 @@ test("contract: setDecision() and decide() agree on every review transition", ()
           for (const now of [LATER, ""]) {
             const { data, runId } = startedRun();
             const saved = Runs.savePaper(data, runId, { itemKey: "K1", attachmentKey: null, status: "done",
-              suggestions: [{ tag: "Heat index", quote: "q", pageIndex: 0, verified }] }).data;
+              suggestions: [{ tag: "Heat index", quote: "q", pageIndex: 0, checkState: verified ? "found" : "not-found", verified }] }).data;
             const raw = JSON.parse(JSON.stringify(saved));
             const s = raw.runs[0].papers[0].suggestions[0];
             s.decision = from;
@@ -695,7 +695,7 @@ test("chain: whole-text mode (page breaks unknown) — the sent block verifies q
   const hosp = checked.suggestions.find((s) => s.tag === "Hospitalization");
   assert.equal(hosp.verified, true);
   assert.equal(hosp.pageIndex, 0, "model said page 1; not checked, so kept");
-  assert.equal(hosp.pageChecked, false);
+  assert.equal(hosp.checkState, "found-page-unchecked");
 
   const saved = Runs.savePaper(data, runId, { itemKey: PAPER.itemKey, attachmentKey: null, status: "done", suggestions: checked.suggestions, usage: cls.usage });
   assert.equal(saved.ok, true, saved.error);
@@ -725,7 +725,9 @@ test("chain: contextFor() built from the buildPaperRequest() inputs checks the t
     const checked = S.check({ suggestions: cls.suggestions }, ctx);
     assert.equal(checked.ok, true);
     assert.ok(checked.suggestions.length > 0);
-    for (const s of checked.suggestions) assert.equal(s.pageChecked, pagesKnown, `pagesKnown ${pagesKnown}`);
+    for (const s of checked.suggestions) {
+      if (s.verified) assert.equal(s.checkState, pagesKnown ? "found" : "found-page-unchecked", `pagesKnown ${pagesKnown}`);
+    }
   }
 });
 
@@ -741,25 +743,24 @@ test("chain: an answer entry with an invalid page reaches check() with page null
   assert.equal(checked.suggestions[0].pageIndex, 1, "found on page 2");
 });
 
-test(
-  "chain: whether a page was checked survives savePaper (spec 'Text source and pages': 'p. N (not checked)')",
-  {
-    todo:
-      "MISMATCH: TabellifyAiSuggestions.check() returns `pageChecked` (false in whole-text mode), but " +
-      "TabellifyAiRuns.savePaper() keeps only id/tag/quote/pageIndex/verified/decision/decidedAt/annotationKey " +
-      "(and validate() rejects any other key), so after a save or reload the review queue cannot tell a checked " +
-      "page from the model's unchecked one. ADR-0024 §1's schema has no such field: needs an architect decision.",
-  },
-  async () => {
-    const { data, runId } = startedRun();
-    const checked = S.check({ suggestions: ANSWER.suggestions }, { tags: TAGS, text: PAPER.pages.join("\n"), pageCount: 3 });
-    const saved = Runs.savePaper(data, runId, { itemKey: PAPER.itemKey, attachmentKey: null, status: "done", suggestions: checked.suggestions });
-    assert.equal(saved.ok, true);
-    for (const s of Runs.findRun(saved.data, runId).papers[0].suggestions) {
-      assert.equal(s.pageChecked, false, `${s.id} lost pageChecked`);
-    }
-  },
-);
+test("chain: whether a page was checked survives savePaper and a reload (spec 'Text source and pages': 'p. N (not checked)')", async () => {
+  const { data, runId } = startedRun();
+  const checked = S.check({ suggestions: ANSWER.suggestions }, { tags: TAGS, text: PAPER.pages.join("\n"), pageCount: 3 });
+  const states = checked.suggestions.map((s) => s.checkState);
+  assert.ok(states.includes("found-page-unchecked"));
+  const saved = Runs.savePaper(data, runId, { itemKey: PAPER.itemKey, attachmentKey: null, status: "done", suggestions: checked.suggestions });
+  assert.equal(saved.ok, true, saved.error);
+  const stored = Runs.findRun(saved.data, runId).papers[0].suggestions;
+  assert.deepEqual(plain(stored.map((s) => s.checkState)), plain(states));
+  // Through JSON (as written to and read from ai-runs.json) it is still there and valid.
+  const reloaded = JSON.parse(JSON.stringify(saved.data));
+  assert.equal(Runs.validate(reloaded).ok, true);
+  assert.deepEqual(plain(Runs.migrate(reloaded).runs.at(-1).papers[0].suggestions.map((s) => s.checkState)), plain(states));
+});
+
+test("contract: the suggestions model and the runs model know the same check states", () => {
+  assert.deepEqual(plain(S.CHECK_STATES), plain(Runs.CHECK_STATES));
+});
 
 test("chain: a quote of exactly 1,000 characters passes check() and savePaper(); 1,001 is refused by check()", () => {
   const long = "a".repeat(1000);

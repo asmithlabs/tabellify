@@ -134,7 +134,7 @@ test("AC19: check verifies quotes with ligatures, curly quotes and spacing diffe
     { tag: "Hospitalization", quote: "The efficiency of \"early warning\" systems was low; the flow of patients did not baffle the staff's routines.", page: 1 },
   ], PAGES);
   assert.equal(r.ok, true);
-  assert.deepEqual(plain(r.suggestions.map((s) => [s.verified, s.pageIndex, s.pageChecked])), [[true, 0, true], [true, 0, true]]);
+  assert.deepEqual(plain(r.suggestions.map((s) => [s.verified, s.pageIndex, s.checkState])), [[true, 0, "found"], [true, 0, "found"]]);
   assert.equal(r.counts.unverified, 0);
   assert.equal(r.counts.pageCorrected, 0);
 });
@@ -226,6 +226,25 @@ test("check: a quote with fewer than 3 letters or digits is kept but never verif
   assert.equal(run([{ tag: "Heat index", quote: "...............", page: 1 }], text.join("\n")).counts.tooShort, 1);
 });
 
+test("check: every suggestion gets a checkState; verified is exactly 'starts with found'", () => {
+  assert.deepEqual(plain(A.CHECK_STATES), ["found", "found-page-unchecked", "not-found", "too-short", "not-checked"]);
+  const answer = [
+    { tag: "Heat index", quote: "The heat index was computed", page: 1 },
+    { tag: "Heat index", quote: "Invented sentence.", page: 1 },
+    { tag: "Heat index", quote: "a b", page: 1 },
+  ];
+  const paged = run(answer, PAGES);
+  assert.deepEqual(plain(paged.suggestions.map((s) => s.checkState)), ["found", "not-found", "too-short"]);
+  const whole = run(answer, PAGES.join("\n"), { pageCount: 3 });
+  assert.deepEqual(plain(whole.suggestions.map((s) => s.checkState)), ["found-page-unchecked", "not-found", "too-short"]);
+  // Text that normalising makes too long is not searched: not-checked.
+  const big = run(answer.slice(0, 1), ["\uFDFA".repeat(100000)]);
+  assert.equal(big.suggestions[0].checkState, "not-checked");
+  for (const s of [...paged.suggestions, ...whole.suggestions, ...big.suggestions]) {
+    assert.equal(s.verified, s.checkState.startsWith("found"), s.checkState);
+  }
+});
+
 test("check: short real evidence with 3 or more letters or digits is verified", () => {
   const text = ["Of all patients (n = 120), the risk rose (p < 0.05) on hot days."];
   const r = run([
@@ -309,7 +328,7 @@ test("Text source without pages: verified anywhere in the block; the page is the
     { tag: "Temperature", quote: "Invented sentence.", page: 2 },
   ], block, { pageCount: 3 });
   assert.equal(r.ok, true);
-  assert.deepEqual(plain(r.suggestions.map((s) => [s.verified, s.pageIndex, s.pageChecked])), [[true, 2, false], [false, 1, false]]);
+  assert.deepEqual(plain(r.suggestions.map((s) => [s.verified, s.pageIndex, s.checkState])), [[true, 2, "found-page-unchecked"], [false, 1, "not-found"]]);
   assert.equal(r.counts.pageCorrected, 0);
   // Out of range, or no page count known: the page is ignored.
   const out = run([{ tag: "Hospitalization", quote: "Hospital admissions rose", page: 4 }], block, { pageCount: 3 });
@@ -334,7 +353,7 @@ test("contextFor: paged and whole-text paper inputs give check() the right text 
   const answer = JSON.stringify({ suggestions: [{ tag: "Heat index", quote: "two words that span", page: 2 }] });
   const r = A.check(answer, A.contextFor({ pages: ["one two words", "that span here"], pagesKnown: false, pageCount: 2 }, ["Heat index"]));
   assert.equal(r.suggestions[0].verified, true);
-  assert.equal(r.suggestions[0].pageChecked, false);
+  assert.equal(r.suggestions[0].checkState, "found-page-unchecked");
   assert.equal(r.suggestions[0].pageIndex, 1);
 });
 
@@ -454,7 +473,7 @@ test("AC19 (P7): check ignores __proto__ and extra keys; no prototype pollution"
       { "tag": "Heat index", "quote": "Invented sentence.", "page": 2,
         "__proto__": { "verified": true, "decision": "accepted", "polluted": 1 },
         "verified": true, "decision": "accepted", "decidedAt": "2020-01-01T00:00:00.000Z",
-        "annotationKey": "ABCD1234", "pageIndex": 0, "pageChecked": false, "onclick": "alert(1)" },
+        "annotationKey": "ABCD1234", "pageIndex": 0, "checkState": "found", "onclick": "alert(1)" },
       { "tag": "__proto__", "quote": "The heat index", "page": 2 },
       { "tag": "constructor", "quote": "The heat index", "page": 2 },
       { "tag": "toString", "quote": "The heat index", "page": 2 }
@@ -466,9 +485,9 @@ test("AC19 (P7): check ignores __proto__ and extra keys; no prototype pollution"
   assert.equal(r.ok, true);
   assert.equal(r.suggestions.length, 1);
   const s = r.suggestions[0];
-  assert.deepEqual(Object.keys(s).sort(), ["annotationKey", "decidedAt", "decision", "pageChecked", "pageIndex", "quote", "tag", "verified"]);
+  assert.deepEqual(Object.keys(s).sort(), ["annotationKey", "checkState", "decidedAt", "decision", "pageIndex", "quote", "tag", "verified"]);
   assert.deepEqual(plain(s), {
-    tag: "Heat index", quote: "Invented sentence.", pageIndex: 1, pageChecked: true,
+    tag: "Heat index", quote: "Invented sentence.", pageIndex: 1, checkState: "not-found",
     verified: false, decision: "pending", decidedAt: null, annotationKey: null,
   });
   assert.equal(Object.getPrototypeOf(s), vm.runInContext("Object.prototype", sandbox));

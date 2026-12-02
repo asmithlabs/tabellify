@@ -40,6 +40,15 @@
 /**
  * @typedef {"pending" | "accepted" | "rejected"} Decision
  *
+ * @typedef {"found" | "found-page-unchecked" | "not-found" | "too-short" | "not-checked"} CheckState
+ *   What the quote search said about one suggestion (CHECK_STATES):
+ *   found                 the quote is in the text, on page `pageIndex` (checked or corrected)
+ *   found-page-unchecked  the quote is in the text, which had no page breaks, so the page is
+ *                         the model's and is shown as "p. N (not checked)"
+ *   not-found             the quote was looked for and is not in the text
+ *   too-short             not looked for: fewer than LIMITS.quoteMinWordChars letters or digits
+ *   not-checked           not looked for: the search budget ran out, or the text was too long
+ *
  * @typedef {object} Suggestion  One checked suggestion (ADR-0024 §1, without `id`: the
  *   ai-runs model gives ids when it stores a paper's suggestions).
  * @property {string} tag  The run's tag name, exactly as in the codebook
@@ -47,10 +56,9 @@
  *   (soft hyphen, zero-width space, bidi marks …; see STRIP_RE), at most 1,000 UTF-16 units.
  *   ZWNJ and ZWJ (U+200C, U+200D) are kept: Persian and Indic text needs them to display right.
  * @property {number | null} pageIndex  0-based page; null when unknown
- * @property {boolean} pageChecked  true when the paper text had pages, so the page was
- *   checked (or corrected) by the quote search; false for a single block of text, where the
- *   page is the model's and is shown as "p. N (not checked)" (spec "Text source and pages")
- * @property {boolean} verified  The quote was found in the text that was sent
+ * @property {CheckState} checkState  What the quote search found (spec "Text source and pages")
+ * @property {boolean} verified  The quote was found in the text that was sent: exactly when
+ *   `checkState` starts with "found"
  * @property {Decision} decision
  * @property {string | null} decidedAt  ISO time of the last decision, or null
  * @property {string | null} annotationKey  Always null in 010b (ADR-0024 §1)
@@ -154,6 +162,9 @@ var TabellifyAiSuggestions = {
 
   DECISIONS: Object.freeze(["pending", "accepted", "rejected"]),
 
+  /** Every CheckState, in the order of the CheckState typedef above. */
+  CHECK_STATES: Object.freeze(["found", "found-page-unchecked", "not-found", "too-short", "not-checked"]),
+
   // ---------------------------------------------------------------------------------------
   // Normaliser
   // ---------------------------------------------------------------------------------------
@@ -248,7 +259,7 @@ var TabellifyAiSuggestions = {
    * text that was sent, in the right shape:
    *   - pages known (the default): one string per page -> paged check, pages checked;
    *   - `pagesKnown: false`: the pages joined with "\n", as the request's single
-   *     "[Whole paper …]" block -> one block, pages not checked (pageChecked: false).
+   *     "[Whole paper …]" block -> one block, pages not checked ("found-page-unchecked").
    * Like buildPaperRequest(), a page that is not a string counts as "".
    * @param {{ pages: unknown[], pagesKnown?: boolean, pageCount?: number }} paperInput
    *   `pageCount` (optional, whole-text mode only): the PDF's page count, used to check the
@@ -355,27 +366,35 @@ var TabellifyAiSuggestions = {
       if (byKey.has(key)) { counts.duplicate++; continue; }
 
       let pageIndex = named;
-      let verified = false;
+      /** @type {CheckState} */
+      let checkState;
       if (this.wordCharCount(normQuote) < this.LIMITS.quoteMinWordChars) {
         // Too few letters or digits to prove anything: kept, never verified.
+        checkState = "too-short";
         counts.tooShort++;
       } else if (budget.exhausted) {
         // The search budget is used up: kept, unverified, the model's page kept.
+        checkState = "not-checked";
         counts.notChecked++;
       } else {
+        let found = false;
         if (paged) {
-          const found = this.findPage(pages, normQuote, named, budget);
-          verified = found !== null;
-          if (verified && named !== null && found !== named) counts.pageCorrected++;
+          const at = this.findPage(pages, normQuote, named, budget);
+          found = at !== null;
+          if (found && named !== null && at !== named) counts.pageCorrected++;
           // Not found: keep the model's (valid) page so the user can look; it is unverified.
-          if (verified) pageIndex = found;
+          if (found) pageIndex = at;
         } else {
-          verified = this.containsWords(pages[0], normQuote, budget);
+          found = this.containsWords(pages[0], normQuote, budget);
         }
+        if (found) checkState = paged ? "found" : "found-page-unchecked";
         // A search cut short by the budget is "not checked", not "not found".
-        if (!verified) {
-          if (budget.exhausted) counts.notChecked++;
-          else counts.unverified++;
+        else if (budget.exhausted) {
+          checkState = "not-checked";
+          counts.notChecked++;
+        } else {
+          checkState = "not-found";
+          counts.unverified++;
         }
       }
 
@@ -383,8 +402,8 @@ var TabellifyAiSuggestions = {
         tag,
         quote,
         pageIndex,
-        pageChecked: paged,
-        verified,
+        checkState,
+        verified: checkState.startsWith("found"),
         decision: "pending",
         decidedAt: null,
         annotationKey: null,

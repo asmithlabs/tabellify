@@ -112,6 +112,14 @@ var TabellifyAiRuns = {
   DECISIONS: Object.freeze(["pending", "accepted", "rejected"]),
 
   /**
+   * What the quote search said about a suggestion (`checkState`, ADR-0024 §1 amendment): the
+   * same list as TabellifyAiSuggestions.CHECK_STATES (tests/unit/ai-pipeline.test.mjs checks
+   * they agree). The review queue shows "p. N (not checked)" for "found-page-unchecked".
+   * A suggestion is verified exactly when its checkState starts with "found".
+   */
+  CHECK_STATES: Object.freeze(["found", "found-page-unchecked", "not-found", "too-short", "not-checked"]),
+
+  /**
    * The shape Date.prototype.toISOString() writes: "2026-12-01T10:02:00.000Z" (UTC).
    * Checked as well as Date.parse, because Date.parse alone also reads loose text.
    */
@@ -302,7 +310,7 @@ var TabellifyAiRuns = {
    */
   suggestionProblem(s, tagSet, nextId) {
     if (!this.isObject(s)) return "not an object";
-    const keys = ["id", "tag", "quote", "pageIndex", "verified", "decision", "decidedAt", "annotationKey"];
+    const keys = ["id", "tag", "quote", "pageIndex", "checkState", "verified", "decision", "decidedAt", "annotationKey"];
     if (!this.onlyKeys(s, keys)) return "unknown key";
     if (typeof s.id !== "string" || !this.SUGGESTION_ID_PATTERN.test(s.id)) return "id is not s<number>";
     if (this.idNumber(s.id) >= nextId) return "id is not below nextId";
@@ -313,7 +321,9 @@ var TabellifyAiRuns = {
     // 0-based page; null when no page is known (ADR-0024 §3.4: the model's page was ignored
     // and the quote was not found).
     if (s.pageIndex !== null && !this.isCounter(s.pageIndex, 0)) return "pageIndex is not null or a non-negative integer";
+    if (!this.CHECK_STATES.includes(s.checkState)) return "checkState is not known";
     if (typeof s.verified !== "boolean") return "verified is not true or false";
+    if (s.verified !== s.checkState.startsWith("found")) return "verified does not match checkState";
     if (!this.DECISIONS.includes(s.decision)) return "decision is not known";
     // Unverified suggestions cannot be accepted (ADR-0024 §3).
     if (s.decision === "accepted" && !s.verified) return "an unverified suggestion is accepted";
@@ -384,6 +394,7 @@ var TabellifyAiRuns = {
       tag: s.tag,
       quote: s.quote,
       pageIndex: s.pageIndex,
+      checkState: s.checkState,
       verified: s.verified,
       decision: s.decision,
       decidedAt: s.decidedAt,
@@ -498,7 +509,7 @@ var TabellifyAiRuns = {
    * @param {string} runId
    * @param {{ itemKey: string, attachmentKey: string | null, status: "done" | "skipped" | "error",
    *   reason?: string, suggestions?: Array<{ tag: string, quote: string,
-   *   pageIndex: number | null, verified: boolean }>,
+   *   pageIndex: number | null, checkState: string, verified: boolean }>,
    *   usage?: { inputTokens: number, outputTokens: number } }} paper
    * @returns {{ ok: true, data: AiRunsData, ids: string[] } | { ok: false, error: string, limit?: string }}
    */
@@ -528,6 +539,7 @@ var TabellifyAiRuns = {
         tag: s.tag,
         quote: s.quote,
         pageIndex: s.pageIndex ?? null,
+        checkState: s.checkState,
         verified: s.verified,
         decision: "pending",
         decidedAt: null,

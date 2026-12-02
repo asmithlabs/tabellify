@@ -90,7 +90,7 @@ function sample(revision = 3) {
       papers: [{
         itemKey: "EFGH6789", attachmentKey: "PDFK2345", status: "done", suggestions: [{
           id: "s2", tag: "Heat index", quote: "Heat index was computed.", pageIndex: 3,
-          verified: true, decision: "pending", decidedAt: null, annotationKey: null,
+          checkState: "found", verified: true, decision: "pending", decidedAt: null, annotationKey: null,
         }],
       }],
     }],
@@ -288,7 +288,7 @@ test("AC26: a load → edit → save → load round trip keeps every decision an
   }, NOW).data;
   data = Model.savePaper(data, "r1", {
     itemKey: "EFGH6789", attachmentKey: "PDFK2345", status: "done",
-    suggestions: [{ tag: "A", quote: "Quote.", pageIndex: 0, verified: true }],
+    suggestions: [{ tag: "A", quote: "Quote.", pageIndex: 0, checkState: "found", verified: true }],
   }).data;
   data = Model.setDecision(data, "s2", "accepted", NOW).data;
   data = Model.setHint(data, "B", "A hint.").data;

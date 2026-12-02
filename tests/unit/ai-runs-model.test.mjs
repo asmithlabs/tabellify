@@ -62,7 +62,7 @@ function sample() {
                 tag: "Heat index",
                 quote: "Heat index was computed from daily maximum temperature and relative humidity.",
                 pageIndex: 3,
-                verified: true,
+                checkState: "found", verified: true,
                 decision: "accepted",
                 decidedAt: LATER,
                 annotationKey: null,
@@ -181,7 +181,12 @@ test("AC26: strict suggestions — tag in the run, quote length, page, decision 
   rejects((d) => { s(d).pageIndex = 1.5; }, /pageIndex/);
   rejects((d) => { s(d).verified = "yes"; }, /verified/);
   rejects((d) => { s(d).decision = "maybe"; }, /decision/);
-  rejects((d) => { s(d).verified = false; }, /unverified suggestion is accepted/);
+  rejects((d) => { Object.assign(s(d), { checkState: "not-found", verified: false }); }, /unverified suggestion is accepted/);
+  // checkState is required, one of the known states, and agrees with verified.
+  rejects((d) => { delete s(d).checkState; }, /checkState is not known/);
+  rejects((d) => { s(d).checkState = "maybe"; }, /checkState is not known/);
+  rejects((d) => { s(d).checkState = "not-found"; }, /verified does not match checkState/);
+  rejects((d) => { s(d).verified = false; }, /verified does not match checkState/);
   rejects((d) => { s(d).decidedAt = null; }, /decidedAt/);
   rejects((d) => { s(d).decision = "pending"; }, /decidedAt/);
   rejects((d) => { s(d).annotationKey = "a b"; }, /annotationKey/);
@@ -298,8 +303,8 @@ test("savePaper: suggestions get ids, pending, no decidedAt / annotationKey; usa
     text: "THE FULL PAPER TEXT",
     rawResponse: "RAW",
     suggestions: [
-      { tag: "A", quote: "Quote one.", pageIndex: 3, verified: true, normalised: "quote one" },
-      { tag: "B", quote: "Quote two.", pageIndex: null, verified: false },
+      { tag: "A", quote: "Quote one.", pageIndex: 3, checkState: "found", verified: true, normalised: "quote one" },
+      { tag: "B", quote: "Quote two.", pageIndex: null, checkState: "not-found", verified: false },
     ],
     usage: { inputTokens: 1000, outputTokens: 50 },
   });
@@ -311,8 +316,8 @@ test("savePaper: suggestions get ids, pending, no decidedAt / annotationKey; usa
   assert.deepEqual(plain(run.usage), { inputTokens: 1000, outputTokens: 50 });
   assert.deepEqual(plain(run.papers), [{
     itemKey: "EFGH6789", attachmentKey: "PDFK2345", status: "done", suggestions: [
-      { id: "s2", tag: "A", quote: "Quote one.", pageIndex: 3, verified: true, decision: "pending", decidedAt: null, annotationKey: null },
-      { id: "s3", tag: "B", quote: "Quote two.", pageIndex: null, verified: false, decision: "pending", decidedAt: null, annotationKey: null },
+      { id: "s2", tag: "A", quote: "Quote one.", pageIndex: 3, checkState: "found", verified: true, decision: "pending", decidedAt: null, annotationKey: null },
+      { id: "s3", tag: "B", quote: "Quote two.", pageIndex: null, checkState: "not-found", verified: false, decision: "pending", decidedAt: null, annotationKey: null },
     ],
   }]);
   assert.doesNotMatch(JSON.stringify(r.data), /FULL PAPER|RAW|normalised/);
@@ -330,14 +335,19 @@ test("savePaper: refusals — unknown run, repeated paper, unknown tag, long quo
   assert.deepEqual(plain(M.savePaper(data, "r9", ok)), { ok: false, error: "unknown-run" });
   const once = M.savePaper(data, "r1", ok).data;
   assert.deepEqual(plain(M.savePaper(once, "r1", ok)), { ok: false, error: "paper-exists" });
-  const sug = (over) => ({ ...ok, suggestions: [{ tag: "A", quote: "q", pageIndex: 0, verified: true, ...over }] });
+  const sug = (over) => ({ ...ok, suggestions: [{ tag: "A", quote: "q", pageIndex: 0, checkState: "found", verified: true, ...over }] });
   assert.deepEqual(plain(M.savePaper(data, "r1", sug({ tag: "Z" }))), { ok: false, error: "unknown-tag" });
   // Quotes over 1,000 characters are refused, not cut (ADR-0024 §2).
   assert.deepEqual(plain(M.savePaper(data, "r1", sug({ quote: "x".repeat(1001) }))), { ok: false, error: "limit-quote", limit: "quote" });
   assert.equal(M.savePaper(data, "r1", sug({ quote: "x".repeat(1000) })).ok, true);
   assert.equal(M.savePaper(data, "r1", sug({ quote: "" })).error, "invalid");
   assert.equal(M.savePaper(data, "r1", sug({ verified: "yes" })).error, "invalid");
-  const many = { ...ok, suggestions: Array.from({ length: 201 }, () => ({ tag: "A", quote: "q", pageIndex: 0, verified: true })) };
+  assert.equal(M.savePaper(data, "r1", sug({ checkState: undefined })).error, "invalid");
+  assert.equal(M.savePaper(data, "r1", sug({ checkState: "too-short" })).error, "invalid", "verified must match");
+  for (const [checkState, verified] of [["found", true], ["found-page-unchecked", true], ["not-found", false], ["too-short", false], ["not-checked", false]]) {
+    assert.equal(M.savePaper(data, "r1", sug({ checkState, verified })).ok, true, checkState);
+  }
+  const many = { ...ok, suggestions: Array.from({ length: 201 }, () => ({ tag: "A", quote: "q", pageIndex: 0, checkState: "found", verified: true })) };
   assert.deepEqual(plain(M.savePaper(data, "r1", many)), { ok: false, error: "limit-suggestions", limit: "suggestions" });
   // Skipped / failed papers keep no suggestions, and need a known reason.
   assert.equal(M.savePaper(data, "r1", { ...sug({}), status: "error", reason: "bad-output" }).error, "invalid");
@@ -364,7 +374,7 @@ test("finishRun: sets a known final status only", () => {
 test("setDecision: accept / reject set decidedAt, undo clears it; unverified cannot be accepted", () => {
   const base = M.savePaper(withRun(), "r1", {
     itemKey: "EFGH6789", attachmentKey: null, status: "done",
-    suggestions: [{ tag: "A", quote: "Seen.", pageIndex: 1, verified: true }, { tag: "B", quote: "Not seen.", pageIndex: null, verified: false }],
+    suggestions: [{ tag: "A", quote: "Seen.", pageIndex: 1, checkState: "found", verified: true }, { tag: "B", quote: "Not seen.", pageIndex: null, checkState: "not-found", verified: false }],
   }).data;
   frozen(base);
   const accepted = M.setDecision(base, "s2", "accepted", LATER);
@@ -385,7 +395,7 @@ test("setDecision: accept / reject set decidedAt, undo clears it; unverified can
 test("setDecision: the review rules (no re-decision without undo; undo needs a decision and no highlight)", () => {
   const base = M.savePaper(withRun(), "r1", {
     itemKey: "EFGH6789", attachmentKey: null, status: "done",
-    suggestions: [{ tag: "A", quote: "Seen.", pageIndex: 1, verified: true }],
+    suggestions: [{ tag: "A", quote: "Seen.", pageIndex: 1, checkState: "found", verified: true }],
   }).data;
   frozen(base);
   const accepted = M.setDecision(base, "s2", "accepted", LATER).data;
@@ -448,14 +458,14 @@ test("every edit refuses a result over the file size limit", () => {
   assert.equal(r.ok, true);
   const big = Small.savePaper(r.data, "r1", {
     itemKey: "EFGH6789", attachmentKey: null, status: "done",
-    suggestions: [{ tag: "A", quote: "x".repeat(200), pageIndex: 0, verified: true }],
+    suggestions: [{ tag: "A", quote: "x".repeat(200), pageIndex: 0, checkState: "found", verified: true }],
   });
   assert.deepEqual(plain(big), { ok: false, error: "limit-file", limit: "fileChars" });
 });
 
 test("the global and its constant lists and limits are frozen", () => {
   assert.ok(Object.isFrozen(M));
-  for (const k of ["LIMITS", "PROVIDERS", "RUN_STATUSES", "SKIP_REASONS", "ERROR_REASONS", "DECISIONS"]) {
+  for (const k of ["LIMITS", "PROVIDERS", "RUN_STATUSES", "SKIP_REASONS", "ERROR_REASONS", "DECISIONS", "CHECK_STATES"]) {
     assert.ok(Object.isFrozen(M[k]), k);
   }
   // { name } rather than the class: push() throws the sandbox's own TypeError.
