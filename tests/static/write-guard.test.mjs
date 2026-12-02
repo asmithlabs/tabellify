@@ -28,6 +28,10 @@
 // IOUtils writes in src/content/tables-store.js, which saves Tabellify's own tables.json
 // (the saved tables) in <data dir>/tabellify/ (never the Zotero library). Its extra rules
 // are in the "F007b AC22" test below.
+// Feature 010b (docs/features/010-ai-fill.md, AC26; ADR-0024 §1) authorizes a fifth:
+// IOUtils writes in src/content/ai-runs-store.js, which saves Tabellify's own ai-runs.json
+// (AI suggestions, decisions and hints) in <data dir>/tabellify/ (never the Zotero library).
+// Its extra rules are in the "F010b AC26" test below.
 //
 // Pattern sources: Zotero's data-object API names (Zotero.DataObject save/erase family,
 // Zotero.Item tag/field/collection/relation setters, Zotero.Collection item membership,
@@ -107,6 +111,8 @@ const ALLOWLIST = [
   { file: "content/csv-export.js", pattern: "IOUtils write", spec: "docs/features/008-export-csv.md" },
   // F007b / ADR-0018 §5: the saved tables store writes tables.json (+ .tmp/.bak) in the same folder.
   { file: "content/tables-store.js", pattern: "IOUtils write", spec: "docs/features/007b-saved-tables.md" },
+  // F010b AC26 / ADR-0024 §1: the AI runs store writes ai-runs.json (+ .tmp/.bak) in the same folder.
+  { file: "content/ai-runs-store.js", pattern: "IOUtils write", spec: "docs/features/010-ai-fill.md" },
 ];
 
 /**
@@ -146,12 +152,13 @@ test("AC6: src/ contains no Zotero library-write calls (heuristic denylist)", ()
   assert.deepEqual(violations, [], `library-write calls found:\n${violations.join("\n")}`);
 });
 
-test("F004 AC11 / F005c T6 / F008 AC17 / F007b AC22: the allow-list has exactly the four entries, each really needed", () => {
+test("F004 AC11 / F005c T6 / F008 AC17 / F007b AC22 / F010b AC26: the allow-list has exactly the five entries, each really needed", () => {
   assert.deepEqual(ALLOWLIST, [
     { file: "content/codebook-store.js", pattern: "IOUtils write", spec: "docs/features/004-codebook.md" },
     { file: "content/layout-store.js", pattern: "IOUtils write", spec: "docs/decisions/0014-table-layout-storage.md" },
     { file: "content/csv-export.js", pattern: "IOUtils write", spec: "docs/features/008-export-csv.md" },
     { file: "content/tables-store.js", pattern: "IOUtils write", spec: "docs/features/007b-saved-tables.md" },
+    { file: "content/ai-runs-store.js", pattern: "IOUtils write", spec: "docs/features/010-ai-fill.md" },
   ]);
   // A stale entry (file no longer writes) would silently allow a future write: fail instead.
   for (const a of ALLOWLIST) {
@@ -159,7 +166,8 @@ test("F004 AC11 / F005c T6 / F008 AC17 / F007b AC22: the allow-list has exactly 
     assert.ok(hits.length > 0, `allow-list entry ${a.file} [${a.pattern}] matches nothing`);
   }
   // Only the authorized pattern is allowed there: no other write kind in the store.
-  for (const file of ["content/codebook-store.js", "content/layout-store.js", "content/csv-export.js", "content/tables-store.js"]) {
+  for (const file of ["content/codebook-store.js", "content/layout-store.js", "content/csv-export.js", "content/tables-store.js",
+    "content/ai-runs-store.js"]) {
     const store = findWrites(readFileSync(join(srcDir, file), "utf8"));
     assert.deepEqual(store.filter((h) => h.pattern !== "IOUtils write"), [], file);
   }
@@ -219,6 +227,30 @@ test("F007b AC22 / ADR-0018 §5 / F011 AC19 (ADR-0027 §2): tables-store.js writ
   // No other file in src/ mentions tables.json except the store (and comments).
   const offenders = sourceFiles("content/tables-store.js")
     .filter(([, text]) => /tables\.json/.test(codeOnly(text)))
+    .map(([rel]) => rel);
+  assert.deepEqual(offenders, []);
+});
+
+test("F010b AC26 / ADR-0024 §1: ai-runs-store.js writes only ai-runs.json (+ .tmp/.bak), in one call", () => {
+  const raw = readFileSync(join(srcDir, "content/ai-runs-store.js"), "utf8");
+  const code = codeOnly(raw);
+  const count = (re) => (code.match(re) ?? []).length;
+  assert.match(code, /FILE_NAME:\s*"ai-runs\.json"/);
+  // Exactly one write: the data, to the store's own path with .tmp and .bak next to it.
+  assert.equal(count(/\bfs\.writeJSON\(/g), 1, "exactly one fs.writeJSON( call");
+  assert.match(code, /await fs\.writeJSON\(path, clean, \{ tmpPath: path \+ "\.tmp", backupFile: path \+ "\.bak" \}\);/);
+  assert.match(code, /const path = fs\.join\(dir, this\.FILE_NAME\);/);
+  // The only IOUtils members are those of platformFs in the other stores: read, size check,
+  // write and folder creation; never remove, move or copy, and no mode option.
+  assert.deepEqual([...code.matchAll(/\bIOUtils\s*\.\s*(\w+)/g)].map((m) => m[1]), ["readJSON", "stat", "writeJSON", "makeDirectory"]);
+  assert.doesNotMatch(code, /\bIOUtils\.(?:remove|move|copy|setPermissions|write(?!JSON))\w*/);
+  assert.doesNotMatch(code, /\bmode\s*:/);
+  // No Zotero (the folder comes from the caller), no network, no key store.
+  assert.doesNotMatch(code, /\b(?:Zotero|Services|ChromeUtils|fetch)\b/);
+  assert.doesNotMatch(raw.replace(/\/\*[\s\S]*?\*\//g, ""), /DataDirectory/);
+  // No other file in src/ mentions ai-runs.json in code, except the store (and comments).
+  const offenders = sourceFiles("content/ai-runs-store.js")
+    .filter(([, text]) => /ai-runs\.json/.test(codeOnly(text)))
     .map(([rel]) => rel);
   assert.deepEqual(offenders, []);
 });
