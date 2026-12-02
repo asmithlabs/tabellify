@@ -341,3 +341,33 @@ test("AC7: self-test: the patterns catch network calls and foreign URLs", () => 
     "an address is allowed only in the file it is listed for",
   );
 });
+
+test("AC7: self-test: the comment stripper keeps strings, templates and regular expressions", () => {
+  const kept = [
+    'const u = "http://example.invalid/x"; fetch(u);',
+    "const s = '/*'; fetch(u); const t = '*/';",
+    "const t = `a ${\"//\"} b`; fetch(u);",
+    "const t = `//`; fetch(u);",
+    "const t = `x ${ y ? `//` : z } w`; fetch(u);",
+    "const r = /\\/\\//; fetch(u);",
+    "const r = /[\"'`]/g; fetch(u);",
+    "if (/\\/*/.test(s)) fetch(u);",
+    "return /x\\/\\/y/.test(s) && fetch(u);",
+  ];
+  for (const code of kept) {
+    assert.ok(findNetworkCalls(stripComments(code, ".js")).length > 0, `hidden by the stripper: ${code}`);
+  }
+  const removed = [
+    "a = b / c; // fetch(u)",
+    "x(); /* fetch(u) */ y();",
+    "const t = `a ${ /* fetch(u) */ b } c`;",
+    "const r = /x/; // fetch(u)",
+    "const s = \"//\"; // fetch(u)",
+  ];
+  for (const code of removed) {
+    assert.deepEqual(findNetworkCalls(stripComments(code, ".js")), [], `comment kept: ${code}`);
+  }
+  // Block comments keep their line breaks, so reported line numbers stay right.
+  const code = "/* one\n two\n three */\nfetch(u);";
+  assert.equal(findNetworkCalls(stripComments(code, ".js"))[0].line, 4);
+});
