@@ -952,3 +952,22 @@ test("check (Amendment 2): the 1,000-character limit applies to the stored paper
   assert.equal(ok.suggestions[0].verified, true);
   assert.equal(ok.suggestions[0].quote, quote);
 });
+
+test("check (Amendment 2): a hyphen in the paper, also one removed at a line end, is a word boundary", () => {
+  const ask = (quote, text) => run([{ tag: "Heat index", quote, page: 1 }], text).suggestions[0];
+  const compound = ask("related mortality rose", ["Heat-related mortality rose sharply."]);
+  assert.equal(compound.verified, true);
+  assert.equal(compound.quote, "related mortality rose");
+  // The same over a line break, and the first half of the compound.
+  const lb = run([{ tag: "Heat index", quote: "related hospitalization was common", page: 3 }], PAGES).suggestions[0];
+  assert.equal(lb.verified, true);
+  assert.equal(lb.quote, "related hospitalization was common");
+  const first = ask("mortality was high in the Heat", ["mortality was high in the Heat-\nrelated cases"]);
+  assert.equal(first.verified, true);
+  assert.equal(first.quote, "mortality was high in the Heat");
+  // A dash variant folded to "-" counts as well.
+  assert.equal(ask("related mortality", ["Heat‐related mortality"]).quote, "related mortality");
+  // No hyphen, no boundary: "heat" is still not found inside "wheat".
+  assert.equal(ask("heat harvest", ["The wheat harvest failed."]).verified, false);
+  assert.equal(ask("elated mortality", ["Heat-related mortality"]).verified, false);
+});

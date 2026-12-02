@@ -216,6 +216,8 @@ var TabellifyAiSuggestions = {
    *    hyphenation even after the model has turned the line break into a space, and a
    *    real compound split at a line end ("heat-\nrelated" and "heat-related" both become
    *    "heatrelated"). A hyphen next to a digit ("COVID-19", "1990-2000") is kept.
+   *    In the paper's text, the place of a removed hyphen is remembered (normalizeMapped()
+   *    `breaks`) and counts as a word boundary when a quote is looked for (findWords()).
    * 6. Every run of white space (spaces, tabs, line breaks, page breaks) becomes one
    *    space; leading and trailing space is removed.
    * Case is NOT changed: ADR-0024 lists no case folding, so "Heat" and "heat" differ.
@@ -851,7 +853,8 @@ var TabellifyAiSuggestions = {
 
   /**
    * containsWords(), returning WHERE the first match starts (-1: none). With `map`
-   * (normalizeMapped() of the text), a match must also start and end on the edge of a
+   * (normalizeMapped() of the text), a removed hyphen counts as a word boundary, and a
+   * match must also start and end on the edge of a
    * cluster: a match that begins or ends inside the letters one input character became
    * ("3" out of "⅓", which NFKC makes "1⁄3") has no exact place in the paper's own text,
    * so it does not count.
@@ -859,7 +862,7 @@ var TabellifyAiSuggestions = {
    * @param {string} quote
    * @param {{ left: number, exhausted: boolean } | null} [budget]
    * @param {Map<number, number> | null} [counts]
-   * @param {{ starts: Int32Array } | null} [map]
+   * @param {{ starts: Int32Array, breaks: Uint8Array } | null} [map]
    * @returns {number}
    */
   findWords(text, quote, budget = null, counts = null, map = null) {
@@ -897,8 +900,14 @@ var TabellifyAiSuggestions = {
         from = at + 1;
         continue;
       }
-      const badBefore = checkBefore && at > 0 && this.inWordNeighbour([...text.slice(Math.max(0, at - 2), at)].pop());
-      const badAfter = !badBefore && checkAfter && end < text.length && this.inWordNeighbour(String.fromCodePoint(text.codePointAt(end)));
+      // A hyphen the normaliser removed between two letters ("Heat-related" became
+      // "Heatrelated", map.breaks) is a word boundary too (ADR-0024 Amendment 2): "related
+      // mortality" is found in "Heat-related mortality", while "heat" is still not found in
+      // "wheat".
+      const badBefore = checkBefore && at > 0 && !(map && map.breaks[at]) &&
+        this.inWordNeighbour([...text.slice(Math.max(0, at - 2), at)].pop());
+      const badAfter = !badBefore && checkAfter && end < text.length && !(map && map.breaks[end]) &&
+        this.inWordNeighbour(String.fromCodePoint(text.codePointAt(end)));
       if (!badBefore && !badAfter) return at;
       from = at + 1;
     }
