@@ -403,14 +403,14 @@ pass did not run `npm test`.)
 | T5 | Network client, network guard, secrets static test, symmetry test | `src/content/ai-client.js` (`TabellifyAiClient.create({ fetch, AbortController, setTimeout, clearTimeout, TextDecoder, unloadTarget, log })`: `send`, `cancel`, `dispose`), `tests/unit/ai-client.test.mjs`, `tests/static/network-guard.test.mjs`, `tests/static/ai-secrets.test.mjs`, `tests/static/symmetry.test.mjs` |
 | T8 | Quote normaliser, `check()`, review decisions; ADR-0024 Amendment 1 rules (3 letters or digits, word boundaries, directional marks, invalid control characters, `checkState`, 15-character bulk rule) | `src/content/ai-suggestions-model.js` (`normalizeQuote`, `check`, `decide`, `acceptAllVerified`, `rejectAllRemaining`), `tests/unit/ai-suggestions-model.test.mjs` |
 | T9 | `ai-runs.json` pure model and store, write-guard entry 5; Amendment 1 schema additions (`bad-request`, `checkState` stored and validated) | `src/content/ai-runs-model.js`, `src/content/ai-runs-store.js`, `tests/unit/ai-runs-model.test.mjs`, `tests/unit/ai-runs-store.test.mjs`, `tests/static/write-guard.test.mjs` |
-| T10 | Paper requests, structured-output parsing, estimate, run limits, system prompt, curated model list and dated price table (Anthropic only, see Q20); ADR-0026 / ADR-0021 Amendment 1 (`output_config.effort: "low"`, output tokens 8,000) | `src/content/ai-provider-model.js` (`buildPaperRequest`, `parseResponse`, `estimate`, `planRun`, `SYSTEM_PROMPT`, `CURATED_MODELS`, `PRICING`), `tests/unit/ai-provider-model.test.mjs` |
+| T10 | Paper requests, structured-output parsing, estimate, run limits, system prompt, curated model list and dated price table (Anthropic; OpenAI added 2026-12-02, see Q20); ADR-0026 / ADR-0021 Amendment 1 (`output_config.effort: "low"`, output tokens 8,000) | `src/content/ai-provider-model.js` (`buildPaperRequest`, `parseResponse`, `estimate`, `planRun`, `SYSTEM_PROMPT`, `CURATED_MODELS`, `PRICING`), `tests/unit/ai-provider-model.test.mjs` |
 | T13 (pure part) | CSV option "Include accepted AI suggestions" (cells written as `AI`) | `src/content/csv-model.js` (`AI_CELL`, `aiTagsFor`, options `includeAi` / `aiCells`), `tests/unit/csv-model.test.mjs` |
 
 **Not built, and why**
 | Task | Blocked on |
 |---|---|
 | T1, T2 | The owner has not run RT-AI1, RT-AI2, RT-AI3 yet; the architect records the results and picks the CORS fallback (ADR-0021 §8) and text source (Q4) |
-| T6 (settings UI, wiring, uninstall hook) | RT-AI1 (can the workspace document call the providers, is `Services` a global there) and RT-AI2 (Login Manager + OS key store round trip, Keychain prompt); also Q20, Q25 (Q24 decided 2026-12-02) |
+| T6 (settings UI, wiring, uninstall hook) | RT-AI1 (can the workspace document call the providers, is `Services` a global there) and RT-AI2 (Login Manager + OS key store round trip, Keychain prompt); also Q25 (Q20, Q24 decided 2026-12-02) |
 | T7 | T6 |
 | T11 (run controller) | RT-AI3 (text source and page breaks, Q4), RT-AI1 (where the network call runs) (Q21, Q22, Q23 decided 2026-12-02) |
 | T12 (review queue UI, Show in PDF, hints editor) | T11; the `Zotero.Reader.open` `location` check (`docs/zotero-api-notes.md`) |
@@ -453,7 +453,7 @@ same branch; not yet in "Built"):
 
 Code these need: `src/content/ai-suggestions-model.js` (offset map and slice, bulk rule,
 hyphen boundary), `src/content/ai-runs-model.js` (`detail` validation), and their unit tests;
-AC19 and AC26 are updated. Still open: Q20 and Q25, and the open points in ADR-0024 §A2.1
+AC19 and AC26 are updated. Still open: Q25, Q26, Q27 (Q20 verified 2026-12-02), and the open points in ADR-0024 §A2.1
 (cleaning of the stored slice) and §A2.4 (`detail` paired with its `reason`; how an
 `estimate-exceeded` stop is shown).
 
@@ -511,7 +511,55 @@ Each has options and a recommendation. The ADRs repeat the ones they decide.
 Questions 20–25 were added on 2026-12-02 while building (see "Build progress"). Each names the
 code it is about.
 
-20. **OpenAI model IDs, prices and response details could not be verified.** OpenAI's docs
+20. **Decided/verified (2026-12-02): option (a).** The owner allowed `platform.openai.com`,
+    `developers.openai.com`, `openai.com` and `developer.mozilla.org` in the build
+    environment, and the OpenAI pages were read on 2026-12-02 (`platform.openai.com/docs/…`
+    now redirects to `developers.openai.com/api/docs/…`). Results, as now in
+    `src/content/ai-provider-model.js`:
+    - **Curated list and prices** (ADR-0026 §1, §3), from
+      [Models](https://developers.openai.com/api/docs/models) and
+      [Pricing](https://developers.openai.com/api/docs/pricing) ("Standard", USD per 1M
+      tokens, as of 2026-12-02). The Models page's opening names three price points: "use GPT-6.2
+      Astra, our flagship model for complex reasoning and coding. Choose GPT-6.2 Sol to
+      balance intelligence and cost, or GPT-6 Luna for cost-sensitive, high-volume
+      workloads." Pricing rows read (short-context input /
+      output, long-context input / output):
+      `| gpt-6.2-sol | $2.00 | $10.00 | … | $4.00 | $15.00 | …`,
+      `| gpt-6.2-astra | $8.00 | $40.00 | … | $16.00 | $60.00 | …`,
+      `| gpt-6-luna | $0.10 | $0.50 | … | $0.20 | $0.75 | …`, and "Short context: ≤272K input
+      tokens. Long context: >272K input tokens." Each model page lists the Responses
+      endpoint `v1/responses` as Supported and `structured_outputs` under "Supported
+      features". So: `gpt-6.2-sol` (default), `gpt-6.2-astra` (stronger), `gpt-6-luna`
+      (cheaper), each with a long-context tier over 272,000 input tokens. A single paper
+      within the hard limits (600,000 characters ≈ 203K tokens high estimate) stays in the
+      short-context tier.
+    - **`classifyHttpError()` — fixed.** The
+      [Error codes](https://developers.openai.com/api/docs/guides/error-codes) guide lists
+      no `insufficient_quota` **code**: a 429 carries `error.code` `credit_balance_exhausted`,
+      `organization_spend_limit_exceeded`, `project_spend_limit_exceeded`,
+      `api_key_spend_limit_exceeded` or `organization_usage_limit_exceeded`, and "The broader
+      `error.type` can still be `insufficient_quota`"; "Retrying billing, spend, or quota
+      errors won't restore API access." The code now treats any of those codes, or that type,
+      as `spend-limit` (stop the run). Before the fix such a 429 would have been retried as a
+      rate limit. Plain rate limits and `slow_down` stay `rate-limit`.
+    - **`text.format.name` — verified, no change.**
+      [Create a response](https://developers.openai.com/api/reference/resources/responses/methods/create)
+      lists `name: string` (not optional) on `ResponseFormatTextJSONSchemaConfig`: "Must be
+      a-z, A-Z, 0-9, or contain underscores and dashes, with a maximum length of 64".
+      `"tabellify_suggestions"` fits. (ADR-0021's shape omits `name`; see Q27.)
+    - **`parseOpenai()` — verified, no change.** Same page: `status` is one of `completed`,
+      `failed`, `in_progress`, `cancelled`, `queued`, `incomplete`; `incomplete_details.reason`
+      is one of `max_output_tokens`, `max_messages`, `content_filter`, `steered`; a `message`
+      item's `content` holds `output_text` and `refusal` parts. Reasons other than the two the
+      code maps are `bad-output`.
+    - **Test key `max_output_tokens: 16` — verified.** Same page: "`minimum: 16`".
+    - **`store: false` — verified.** Same page: `store` "Defaults to true … response data will
+      be stored for at least 30 days"; false opts out.
+    - **Reasoning tokens — verified, and they DO count toward `max_output_tokens`** (same
+      page: "including visible output tokens and reasoning tokens"; the
+      [Reasoning](https://developers.openai.com/api/docs/guides/reasoning) guide: a cut-off
+      "might occur before any visible output tokens are produced"). This raises Q26.
+    Original question: **OpenAI model IDs, prices and response details could not be verified.** OpenAI's docs
     could not be reached from the build environment, so in `src/content/ai-provider-model.js`
     `CURATED_MODELS.openai` is an empty list and `PRICING.openai` has no prices (`asOf: null`).
     Effects: `defaultModel("openai")` returns `null`, so an OpenAI user must type a model with
@@ -537,6 +585,7 @@ code it is about.
     verify later; (d) Claude first, OpenAI in a later release (Q2 option b).
     *Recommended: (a)*, before T14 at the latest; until then OpenAI stays usable with a typed
     model ID, and the unverified error codes fail on the safe side (stop the run).
+
 21. **Decided (owner, 2026-12-02): option (c)**, with `output_config.effort: "low"` on every
     Anthropic paper request and the default output limit raised from 4,000 to 8,000 tokens
     (hard maximum stays 8,000); OpenAI requests and the Test-key request unchanged. Recorded
@@ -656,3 +705,34 @@ code it is about.
       (y) delete the old entry, as built (the user never silently falls back to a key they
       meant to replace); (z) ask the user which to do. To decide after RT-AI2, together with
       the options above.
+
+26. **OpenAI reasoning uses the same 8,000-token output limit (added 2026-12-02, from Q20).**
+    OpenAI's [Reasoning](https://developers.openai.com/api/docs/guides/reasoning) guide (read
+    2026-12-02): if the reasoning and answer reach `max_output_tokens`, the response is
+    `incomplete` with reason `max_output_tokens`, which "might occur before any visible output
+    tokens are produced, meaning you could incur costs for input and reasoning tokens without
+    receiving a visible response"; "OpenAI recommends reserving at least 25,000 tokens for
+    reasoning and outputs when you start experimenting". The curated OpenAI models reason:
+    GPT-6 Luna defaults to `medium` effort (its model page and the guide); the guide does not
+    state the GPT-6.2 Sol / Astra default, only that they "reject requests that set
+    `reasoning.effort` … to `none`". `buildPaperRequest()` sends no `reasoning` field for
+    OpenAI (Q21 changed Anthropic only), so the same risk Q21 fixed for Claude exists here:
+    paper `error` / `cut-off`, and the user pays for nothing. The
+    [Create a response](https://developers.openai.com/api/reference/resources/responses/methods/create)
+    reference: `reasoning.effort` (default `"medium"`), values `none`, `minimal`, `low`,
+    `medium`, `high`, `xhigh`, `max`; "Not all reasoning models support every value".
+    Options: (a) send `reasoning: { effort: "low" }` on OpenAI paper requests, mirroring Q21
+    (needs an owner-approved amendment to ADR-0021 / ADR-0026 like Amendment 1; `low` is
+    listed on GPT-6 Luna's page, but not named for GPT-6.2 Sol / Astra, so the 010b smoke test
+    must confirm it is accepted); (b) raise the OpenAI output limit above 8,000 (ADR-0026 §2
+    change; higher worst-case cost per paper); (c) leave as built and watch for `cut-off`
+    papers in the T14 smoke test. *Recommended: (a)*, the same trade-off the owner chose in
+    Q21; not implemented until decided.
+27. **ADR wording that Q20's checks supersede (added 2026-12-02).** Accepted ADRs were not
+    edited. Two places are now out of date: ADR-0021's quoted OpenAI shape
+    `text: { format: { type: "json_schema", "strict": true, "schema": … } }` has no `name`,
+    which the API reference requires (the code sends it); ADR-0026's Context says OpenAI's
+    error codes for rate limit versus exhausted quota were "not checked". Options: (a) leave
+    the ADRs as they are and treat Q20 as the record; (b) add short owner-approved amendment
+    notes to ADR-0021 and ADR-0026 pointing to Q20. *Recommended: (b)*, so a reader of the
+    ADRs alone is not misled; it changes no decision.
