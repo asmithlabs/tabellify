@@ -7,10 +7,16 @@
 //      `{ fetch }`), a `fetch:` key or destructuring rename (`{ fetch: f } = win`),
 //      `["fetch"]` / `["HTTP"]` bracket access, `XMLHttpRequest`, `Zotero.HTTP` (also
 //      `const { HTTP } = Zotero`), `WebSocket`, `EventSource`, `sendBeacon`,
-//      `Services.io.newChannel`, `NetUtil.asyncFetch`, or opening a web page
-//      (`window.open(`, `launchURL`, `openURL`). Allowed: `fetch: null`, and handing the
-//      window's fetch to the client, `fetch: <win>.fetch.bind(<win>)`, ONLY in a file listed
-//      in HANDOVER_FILES (the run controller's wiring file, once it exists);
+//      `Services.io.newChannel`, `NetUtil.asyncFetch`, the XHR contract ID (any case),
+//      `Zotero.Attachments.downloadFile` / `importFromURL`, or opening or loading a web page
+//      (`<anything>.open(` and a bare `open(`, `launchURL`, `openURL`, `openWebLinkIn`,
+//      `openTrustedLinkIn`, `openLinkIn`, `loadURI…`, `Services.ww.openWindow`,
+//      `location.href =`, `location.assign(` / `replace(`). Allowed: `.openDialog(` (it
+//      opens Tabellify's own chrome:// window), `Zotero.Reader.open(` and `IOUtils.open(`
+//      (local items and files); `fetch: null` as an object-literal entry (`{ fetch: null }`,
+//      not `cond ? fetch : null`); and handing the window's fetch to the client,
+//      `fetch: <win>.fetch.bind(<win>)`, ONLY in a file listed in HANDOVER_FILES (the run
+//      controller's wiring file, once it exists);
 //   2. any file under src/ (comments removed) names an `http(s)://` or `ws(s)://` address
 //      that is not in URL_ALLOWLIST for that file (XML namespace names are allowed
 //      everywhere: they are identifiers, never fetched);
@@ -44,11 +50,25 @@ const ALLOWED_URLS = ["https://api.anthropic.com/", "https://api.openai.com/"];
 /** Network APIs (and ways to reach them) that only NETWORK_FILE may use. */
 export const NETWORK_PATTERNS = [
   { name: "fetch(", re: /(?<![\w$])fetch\s*\(/ },
-  { name: "XMLHttpRequest", re: /\bXMLHttpRequest\b/ },
+  // Any case: also the XPCOM contract ID "@mozilla.org/xmlextras/xmlhttprequest;1".
+  { name: "XMLHttpRequest", re: /\bxmlhttprequest\b/i },
   { name: "Zotero.HTTP", re: /\bZotero\s*\??\.\s*HTTP\b/ },
   { name: "{ HTTP } = Zotero", re: /\{[^{}]*\bHTTP\b[^{}]*\}\s*=\s*Zotero\b/ },
-  { name: "window.open(", re: /\b(?:window|win|[\w$]*Window|globalThis|self|top|parent|opener)\s*\??\.\s*open\s*\(/ },
+  {
+    // `.open(` on ANY object (`w.open(u)`, `win?.open(u)`), except the two local openers:
+    // Zotero.Reader.open (a library item in a reader tab) and IOUtils.open (a local file).
+    // `.openDialog(` does not match (no "(" right after "open").
+    name: ".open(",
+    re: /(?<!\b(?:Zotero\s*\??\.\s*Reader|IOUtils)\s*\??)\??\.\s*open\s*(?:\?\.\s*)?\(/,
+  },
+  // A bare `open(…)` call (the window's own open() in a window script).
+  { name: "open(", re: /(?<![\w$.])open\s*\(/ },
   { name: "launchURL / openURL", re: /\b(?:launchURL|openURL)\b/ },
+  { name: "openWebLinkIn / openTrustedLinkIn / openLinkIn", re: /\b(?:openWebLinkIn|openTrustedLinkIn|openLinkIn)\b/ },
+  { name: "loadURI", re: /\b(?:loadURI\w*|fixupAndLoadURIString)\b/ },
+  { name: "Services.ww.openWindow", re: /\bopenWindow\b|\bServices\s*\??\.\s*ww\b/ },
+  { name: "location.href = / assign / replace", re: /\blocation\s*\??\.\s*(?:href\s*=(?!=)|(?:assign|replace)\s*\()|\blocation\s*=(?!=)/ },
+  { name: "Zotero.Attachments.downloadFile / importFromURL", re: /\b(?:downloadFile|importFromURL)\b/ },
   { name: "WebSocket", re: /\bWebSocket\b/ },
   { name: "EventSource", re: /\bEventSource\b/ },
   { name: "sendBeacon", re: /\bsendBeacon\b/ },
@@ -83,8 +103,13 @@ export const HANDOVER_FILES = new Set([]);
 /** The hand-over itself: `fetch: win.fetch.bind(win)` (the same object both times). */
 const ALLOWED_FETCH_HANDOVER = /(?<![\w$-])fetch\s*:\s*([\w$]+)\s*\.\s*fetch\s*\.\s*bind\s*\(\s*\1\s*\)/g;
 
-/** `fetch: null` (an empty dependency, e.g. in a test double or a default). */
-const FETCH_NULL = /(?<![\w$-])fetch\s*:\s*null\b/g;
+/**
+ * `fetch: null` as an ENTRY of an object literal (an empty dependency, e.g. in a test
+ * double or a default): after "{" or "," (on this line or the one before) and before "," or
+ * "}". Removed from the whole code before the line checks, so `cond ? fetch : null` (a
+ * fetch reference) is not mistaken for it.
+ */
+const FETCH_NULL = /([{,]\s*)fetch[ \t]*:[ \t]*null(?=\s*[,}])/g;
 
 /** XML namespace names: identifiers that look like web addresses but are never fetched. */
 const NAMESPACE_URLS = ["http://www.w3.org/1999/xhtml", "http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"];
@@ -130,8 +155,11 @@ const rel = (file) => relative(srcDir, file).split(sep).join("/");
 export function findNetworkCalls(code, relPath = "", handoverFiles = HANDOVER_FILES) {
   const hits = [];
   const handoverAllowed = handoverFiles.has(relPath);
-  code.split("\n").forEach((text, i) => {
-    let line = text.replace(FETCH_NULL, "");
+  const original = code.split("\n");
+  // FETCH_NULL keeps line breaks (only "fetch: null" itself goes), so lines still match up.
+  code.replace(FETCH_NULL, "$1").split("\n").forEach((cleaned, i) => {
+    const text = original[i];
+    let line = cleaned;
     if (handoverAllowed) line = line.replace(ALLOWED_FETCH_HANDOVER, "");
     for (const { name, re } of NETWORK_PATTERNS) {
       if (re.test(line)) hits.push({ line: i + 1, pattern: name, text: text.trim() });
@@ -282,6 +310,36 @@ test("AC7: self-test: the patterns catch network calls and foreign URLs", () => 
     "Zotero.launchURL(u);",
     "Zotero.openURL(u);",
     "const go = launchURL;",
+    "w.open(u);",
+    "w?.open(u);",
+    "this.win.open (u, '_blank');",
+    "doc.defaultView.open(u);",
+    "open(u);",
+    "const w = open (u);",
+    "Zotero.Reader2.open(u);",
+    "Zotero.openWebLinkIn(u, 'tab');",
+    "win.openTrustedLinkIn(u, 'tab');",
+    "openLinkIn(u, 'window', {});",
+    "browser.loadURI(uri, params);",
+    "browser.fixupAndLoadURIString(u, {});",
+    "browser.loadURIString(u);",
+    "Services.ww.openWindow(null, u, '_blank', '', null);",
+    "const ww = Services.ww;",
+    "win.openWindow(u);",
+    "win.location.href = u;",
+    "location.href=u;",
+    "document.location.assign(u);",
+    "window.location.replace(u);",
+    "window.location = u;",
+    "await Zotero.Attachments.downloadFile(u, path);",
+    "await Zotero.Attachments.importFromURL({ url: u, parentItemID: 1 });",
+    // the XPCOM contract ID of XHR, any case
+    'Cc["@mozilla.org/xmlextras/xmlhttprequest;1"].createInstance();',
+    'const id = "@mozilla.org/xmlextras/XMLHttpRequest;1";',
+    // fetch: null outside an object literal is a fetch reference
+    "const f = cond ? fetch : null;",
+    "const f = cond ? fetch: null : x;",
+    "run(cond ? fetch : null, u);",
     // bracket access
     'win["fetch"](u);',
     "Zotero['HTTP'].request('GET', u);",
@@ -307,7 +365,14 @@ test("AC7: self-test: the patterns catch network calls and foreign URLs", () => 
     "const r = Zotero.HTTPS_ONLY;",
     "mainWindow.openDialog(url, name, features);",
     "Zotero.Reader.open(itemID);",
+    "Zotero.Reader?.open(itemID);",
     "IOUtils.open(path);",
+    "const isOpen = this.suggestionsOpen();",
+    "const opened = true;",
+    "const opts = { a: 1, fetch: null };",
+    "const opts = {\n  fetch: null,\n};",
+    "if (location.href === u) x();",
+    "const here = location.href;",
   ]) {
     assert.deepEqual(findNetworkCalls(code), [], `false positive: ${code}`);
   }
