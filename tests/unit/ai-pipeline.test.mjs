@@ -805,6 +805,33 @@ test("chain: whether a page was checked survives savePaper and a reload (spec 'T
   assert.deepEqual(plain(Runs.migrate(reloaded).runs.at(-1).papers[0].suggestions.map((s) => s.checkState)), plain(states));
 });
 
+test("contract: every detail nextStep() can produce is an error detail ai-runs.json accepts, and nothing else", () => {
+  const codes = ["ok", "cancelled", "auth", "spend-limit", "bad-request", "not-sent", "rate-limit", "overloaded", "server",
+    "network", "timeout", "cut-off", "refused", "too-large", "bad-output", "something-new"];
+  const details = new Set();
+  for (const code of codes) {
+    for (const retryAfterSeconds of [null, undefined, 0, 1, 30, 60, 61, 100000, NaN]) {
+      for (const clientError of [undefined, "bad-url", "invalid-request", "other"]) {
+        for (const retriesDone of [0, 1, 2, 3, 4, 10, -1, 1.5]) {
+          const d = P.nextStep({ code, retryAfterSeconds, clientError }, retriesDone);
+          if (d.action === "next-paper" || d.action === "stop-run") details.add(d.detail);
+        }
+      }
+    }
+  }
+  for (const d of [P.nextStep(null), P.nextStep("x"), P.nextStep(undefined)]) {
+    if (d.action === "next-paper" || d.action === "stop-run") details.add(d.detail);
+  }
+  // Every detail is storable on an error paper.
+  for (const detail of details) {
+    const { data, runId } = startedRun();
+    const r = Runs.savePaper(data, runId, { itemKey: "K1", attachmentKey: null, status: "error", reason: "network", detail, suggestions: [] });
+    assert.equal(r.ok, true, `detail ${detail}: ${r.error}`);
+  }
+  // ...and the list holds nothing nextStep() cannot produce.
+  assert.deepEqual([...details].sort(), [...plain(Runs.ERROR_DETAILS)].sort());
+});
+
 test("contract: the suggestions model and the runs model know the same check states", () => {
   assert.deepEqual(plain(S.CHECK_STATES), plain(Runs.CHECK_STATES));
 });

@@ -504,3 +504,27 @@ test("validate: a loaded quote with a forbidden character, or too few letters or
   assert.equal(M.validate(lig).ok, true);
   assert.equal(M.LIMITS.quoteMinWordChars, 3);
 });
+
+test("error papers: an optional detail from the fixed list is stored, copied and reloaded; anything else is refused", () => {
+  assert.equal(Object.isFrozen(M.ERROR_DETAILS), true);
+  const data = withRun();
+  const paper = (over) => ({ itemKey: "EFGH6789", attachmentKey: null, status: "error", reason: "network", suggestions: [], ...over });
+  for (const detail of M.ERROR_DETAILS) {
+    const r = M.savePaper(data, "r1", paper({ detail }));
+    assert.equal(r.ok, true, detail);
+    assert.equal(r.data.runs[0].papers[0].detail, detail);
+    assert.equal(M.validate(JSON.parse(JSON.stringify(r.data))).ok, true);
+    assert.equal(M.migrate(JSON.parse(JSON.stringify(r.data))).runs[0].papers[0].detail, detail);
+  }
+  // Without a detail, no key is written.
+  const none = M.savePaper(data, "r1", paper({}));
+  assert.equal(none.ok, true);
+  assert.equal(Object.hasOwn(none.data.runs[0].papers[0], "detail"), false);
+  // Free text, another type, or a detail on a done or skipped paper: refused.
+  for (const detail of ["Network error: paper title here", "", "NETWORK", 42, null, "estimate-exceeded"]) {
+    assert.equal(M.savePaper(data, "r1", paper({ detail })).error, "invalid", String(detail));
+  }
+  assert.equal(M.savePaper(data, "r1", { itemKey: "EFGH6789", attachmentKey: null, status: "done", detail: "network", suggestions: [] }).error, "invalid");
+  assert.equal(M.savePaper(data, "r1", { itemKey: "EFGH6789", attachmentKey: null, status: "skipped", reason: "no-pdf", detail: "network", suggestions: [] }).error, "invalid");
+  rejects((d) => { d.runs[0].papers[1] = { ...d.runs[0].papers[1], status: "error", reason: "network", detail: "free text" }; }, /detail is not known/);
+});

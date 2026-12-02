@@ -144,6 +144,33 @@ var TabellifyAiRuns = {
   // or the network client refused to send it (spec Q22/Q23); the run stops at that paper.
   ERROR_REASONS: Object.freeze(["auth", "rate-limit", "spend-limit", "network", "bad-output", "cancelled", "bad-request"]),
 
+  /**
+   * The optional `detail` of an error paper (ADR-0024 Amendment 2): EXACTLY the `detail`
+   * values TabellifyAiProvider.nextStep() gives with its next-paper and stop-run decisions
+   * (tests/unit/ai-pipeline.test.mjs checks every detail nextStep() can produce is here, and
+   * nothing else). A fixed list of codes, so a hand-edited ai-runs.json cannot put free text
+   * in this field.
+   */
+  ERROR_DETAILS: Object.freeze([
+    "cancelled",
+    "auth",
+    "spend-limit",
+    "bad-request",
+    "not-sent",
+    "not-sent:bad-url",
+    "not-sent:invalid-request",
+    "retry-after-too-long",
+    "retries-exhausted",
+    "overloaded",
+    "server",
+    "network",
+    "timeout",
+    "cut-off",
+    "refused",
+    "too-large",
+    "bad-output",
+  ]),
+
   /** Decisions on a suggestion (ADR-0024 §1). */
   DECISIONS: Object.freeze(["pending", "accepted", "rejected"]),
 
@@ -320,10 +347,14 @@ var TabellifyAiRuns = {
     if (!this.isObject(p)) return "not an object";
     if (p.status === "done") {
       if (!this.onlyKeys(p, ["itemKey", "attachmentKey", "status", "suggestions"])) return "unknown key";
-    } else if (p.status === "skipped" || p.status === "error") {
+    } else if (p.status === "skipped") {
       if (!this.onlyKeys(p, ["itemKey", "attachmentKey", "status", "reason", "suggestions"])) return "unknown key";
-      const reasons = p.status === "skipped" ? this.SKIP_REASONS : this.ERROR_REASONS;
-      if (!reasons.includes(p.reason)) return `reason is not known for ${p.status}`;
+      if (!this.SKIP_REASONS.includes(p.reason)) return `reason is not known for ${p.status}`;
+    } else if (p.status === "error") {
+      // `detail` is optional (ADR-0024 Amendment 2), and only one of ERROR_DETAILS.
+      if (!this.onlyKeys(p, ["itemKey", "attachmentKey", "status", "reason", "detail", "suggestions"])) return "unknown key";
+      if (!this.ERROR_REASONS.includes(p.reason)) return `reason is not known for ${p.status}`;
+      if (Object.hasOwn(p, "detail") && !this.ERROR_DETAILS.includes(p.detail)) return "detail is not known";
     } else {
       return "status is not known";
     }
@@ -426,13 +457,17 @@ var TabellifyAiRuns = {
     };
   },
 
-  /** A clean copy of one (valid) paper. `reason` is present only when the paper has one. */
+  /**
+   * A clean copy of one (valid) paper. `reason` is present only when the paper has one, and
+   * `detail` only when an error paper has one.
+   */
   copyPaper(p) {
     return {
       itemKey: p.itemKey,
       attachmentKey: p.attachmentKey,
       status: p.status,
       ...(p.status === "done" ? {} : { reason: p.reason }),
+      ...(p.status === "error" && Object.hasOwn(p, "detail") ? { detail: p.detail } : {}),
       suggestions: p.suggestions.map((s) => this.copySuggestion(s)),
     };
   },
@@ -558,7 +593,7 @@ var TabellifyAiRuns = {
    * @param {AiRunsData} data
    * @param {string} runId
    * @param {{ itemKey: string, attachmentKey: string | null, status: "done" | "skipped" | "error",
-   *   reason?: string, suggestions?: Array<{ tag: string, quote: string,
+   *   reason?: string, detail?: string, suggestions?: Array<{ tag: string, quote: string,
    *   pageIndex: number | null, checkState: string, verified: boolean }>,
    *   usage?: { inputTokens: number, outputTokens: number } }} paper
    * @returns {{ ok: true, data: AiRunsData, ids: string[] } | { ok: false, error: string, limit?: string }}
@@ -602,6 +637,9 @@ var TabellifyAiRuns = {
       attachmentKey: paper.attachmentKey ?? null,
       status,
       ...(status === "done" ? {} : { reason: paper.reason }),
+      // An error paper's `detail` (nextStep()'s decision.detail) is copied when given; the
+      // strict check refuses anything not in ERROR_DETAILS, and a detail on another status.
+      ...(Object.hasOwn(paper, "detail") && paper.detail !== undefined ? { detail: paper.detail } : {}),
       suggestions,
     };
     const usage = paper.usage === undefined ? { inputTokens: 0, outputTokens: 0 } : paper.usage;
