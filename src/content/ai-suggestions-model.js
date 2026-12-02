@@ -158,6 +158,40 @@ var TabellifyAiSuggestions = {
   LIGATURES: { "\uFB00": "ff", "\uFB01": "fi", "\uFB02": "fl", "\uFB03": "ffi", "\uFB04": "ffl" },
 
   // ---------------------------------------------------------------------------------------
+  // contextFor(): the same paper input the request was built from -> check()'s context
+  // ---------------------------------------------------------------------------------------
+
+  /**
+   * The CheckContext for one paper, built from the SAME inputs that
+   * TabellifyAiProvider.buildPaperRequest() got, so check() looks for quotes in exactly the
+   * text that was sent, in the right shape:
+   *   - pages known (the default): one string per page -> paged check, pages checked;
+   *   - `pagesKnown: false`: the pages joined with "\n", as the request's single
+   *     "[Whole paper …]" block -> one block, pages not checked (pageChecked: false).
+   * Like buildPaperRequest(), a page that is not a string counts as "".
+   * @param {{ pages: unknown[], pagesKnown?: boolean, pageCount?: number }} paperInput
+   *   `pageCount` (optional, whole-text mode only): the PDF's page count, used to check the
+   *   model's page number. In paged mode the page count is the number of pages.
+   * @param {Array<string | { name: string }>} tags  tag names, or the request's TagInput list
+   * @returns {CheckContext}
+   */
+  contextFor(paperInput, tags) {
+    const pages = paperInput && Array.isArray(paperInput.pages)
+      ? paperInput.pages.map((p) => (typeof p === "string" ? p : ""))
+      : [];
+    const names = Array.isArray(tags)
+      ? tags.map((t) => (typeof t === "string" ? t : t && typeof t.name === "string" ? t.name : ""))
+      : [];
+    if (paperInput && paperInput.pagesKnown === false) {
+      const count = paperInput.pageCount;
+      return Number.isInteger(count) && count >= 0
+        ? { tags: names, text: pages.join("\n"), pageCount: count }
+        : { tags: names, text: pages.join("\n") };
+    }
+    return { tags: names, text: pages, pageCount: pages.length };
+  },
+
+  // ---------------------------------------------------------------------------------------
   // check(): the model's answer -> checked suggestions
   // ---------------------------------------------------------------------------------------
 

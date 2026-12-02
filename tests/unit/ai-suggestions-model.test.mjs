@@ -237,6 +237,21 @@ test("Text source without pages: verified anywhere in the block; the page is the
 // check(): tags, limits, duplicates, shape
 // ---------------------------------------------------------------------------------------
 
+test("contextFor: paged and whole-text paper inputs give check() the right text shape", () => {
+  const paged = plain(A.contextFor(frozen({ title: "T", pages: ["one", 7, "three"] }), frozen([{ name: "Heat index", hint: "h" }, "Temperature"])));
+  assert.deepEqual(paged, { tags: ["Heat index", "Temperature"], text: ["one", "", "three"], pageCount: 3 });
+  const whole = plain(A.contextFor(frozen({ pages: ["one", "two"], pagesKnown: false, pageCount: 9 }), frozen(["Heat index"])));
+  assert.deepEqual(whole, { tags: ["Heat index"], text: "one\ntwo", pageCount: 9 });
+  const noCount = plain(A.contextFor({ pages: ["one"], pagesKnown: false }, ["Heat index"]));
+  assert.deepEqual(noCount, { tags: ["Heat index"], text: "one" });
+  // A whole-text context checks quotes anywhere in the block, and marks pages not checked.
+  const answer = JSON.stringify({ suggestions: [{ tag: "Heat index", quote: "two words that span", page: 2 }] });
+  const r = A.check(answer, A.contextFor({ pages: ["one two words", "that span here"], pagesKnown: false, pageCount: 2 }, ["Heat index"]));
+  assert.equal(r.suggestions[0].verified, true);
+  assert.equal(r.suggestions[0].pageChecked, false);
+  assert.equal(r.suggestions[0].pageIndex, 1);
+});
+
 test("AC19: check drops unknown tags and counts them; tag identity is trim + NFC, case-sensitive", () => {
   const tags = ["Heat index", "Caf\u00E9 use"];
   const answer = { suggestions: [

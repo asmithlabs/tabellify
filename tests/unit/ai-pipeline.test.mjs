@@ -647,6 +647,28 @@ test("chain: whole-text mode (page breaks unknown) — the sent block verifies q
   assert.equal(saved2.ok, true, saved2.error);
 });
 
+test("chain: contextFor() built from the buildPaperRequest() inputs checks the text that was sent", async () => {
+  for (const pagesKnown of [true, false]) {
+    const paper = { title: PAPER.title, pages: PAPER.pages, pagesKnown, pageCount: PAPER.pages.length };
+    const { data } = startedRun();
+    const tags = tagInputs(data);
+    const req = P.buildPaperRequest("anthropic", { model: MODEL, paper, tags });
+    const { client } = makeClient(() => ({ status: 200, body: anthropicBody() }));
+    const cls = P.classify("anthropic", toOutcome(await client.send(req, { provider: "anthropic", apiKey: KEY })));
+    const ctx = S.contextFor(paper, tags);
+    // The text check() searches is exactly the text in the request.
+    if (pagesKnown) assert.deepEqual(plain(ctx.text), sentPages("anthropic", req.body));
+    else {
+      const block = sentItems("anthropic", req.body).find((t) => t.startsWith("[Whole paper"));
+      assert.equal(ctx.text, block.slice(block.indexOf("\n") + 1));
+    }
+    const checked = S.check({ suggestions: cls.suggestions }, ctx);
+    assert.equal(checked.ok, true);
+    assert.ok(checked.suggestions.length > 0);
+    for (const s of checked.suggestions) assert.equal(s.pageChecked, pagesKnown, `pagesKnown ${pagesKnown}`);
+  }
+});
+
 test(
   "chain: whether a page was checked survives savePaper (spec 'Text source and pages': 'p. N (not checked)')",
   {
