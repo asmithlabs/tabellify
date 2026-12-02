@@ -77,6 +77,10 @@ var TabellifyAiRuns = {
   ERR_UNKNOWN_TAG: "unknown-tag",
   ERR_PAPER_EXISTS: "paper-exists",
   ERR_NOT_VERIFIED: "not-verified",
+  ERR_NOT_PENDING: "not-pending",
+  ERR_NOT_DECIDED: "not-decided",
+  ERR_LINKED: "linked",
+  ERR_BAD_TIME: "bad-time",
   ERR_INVALID: "invalid",
 
   /** Run IDs: "r" and a positive whole number without leading zeros ("r1", "r12"). */
@@ -571,8 +575,19 @@ var TabellifyAiRuns = {
   },
 
   /**
-   * Accept, reject, or undo ("pending") one suggestion. An unverified suggestion cannot be
-   * accepted (ADR-0024 §3). decidedAt is `now` for accepted / rejected and null for pending.
+   * Accept, reject, or undo ("pending") one suggestion. decidedAt is `now` for accepted /
+   * rejected and null for pending.
+   *
+   * The REVIEW RULES are the same as TabellifyAiSuggestions.decide() in
+   * ai-suggestions-model.js (ADR-0024 §3–§4). They are written out again here on purpose:
+   * this file must not depend on another file's global, and ai-runs.json must never get a
+   * transition the review queue would refuse. tests/unit/ai-pipeline.test.mjs checks that both
+   * agree on every transition; change them together.
+   *   accepted: only from pending, and only when verified ("not-pending" / "not-verified")
+   *   rejected: only from pending ("not-pending")
+   *   pending (undo): only from accepted / rejected ("not-decided"), and not when the
+   *     suggestion is linked to a highlight (annotationKey set: "linked")
+   * `now` must be an ISO date ("bad-time"), for undo too, as decide() asks for a time always.
    * @param {AiRunsData} data
    * @param {string} suggestionId
    * @param {"pending" | "accepted" | "rejected"} decision
@@ -581,6 +596,7 @@ var TabellifyAiRuns = {
    */
   setDecision(data, suggestionId, decision, now) {
     if (!this.DECISIONS.includes(decision)) return { ok: false, error: this.ERR_INVALID };
+    if (!this.isDate(now)) return { ok: false, error: this.ERR_BAD_TIME };
     let found = null;
     for (const r of data.runs) {
       for (const p of r.papers) {
@@ -588,7 +604,8 @@ var TabellifyAiRuns = {
       }
     }
     if (!found) return { ok: false, error: this.ERR_UNKNOWN_SUGGESTION };
-    if (decision === "accepted" && !found.verified) return { ok: false, error: this.ERR_NOT_VERIFIED };
+    const refusal = this.decisionRefusal(found, decision);
+    if (refusal) return { ok: false, error: refusal };
     const decidedAt = decision === "pending" ? null : now;
     const runs = data.runs.map((r) => {
       const copy = this.copyRun(r);
@@ -601,6 +618,24 @@ var TabellifyAiRuns = {
       };
     });
     return this.finish(this.withRuns(data, runs));
+  },
+
+  /**
+   * Why this suggestion may not move to `decision`, or "" when it may (rules: see
+   * setDecision(); keep in step with TabellifyAiSuggestions.decide()).
+   * @param {{ decision: string, verified: boolean, annotationKey: string | null }} s
+   * @param {"pending" | "accepted" | "rejected"} decision
+   * @returns {string}
+   */
+  decisionRefusal(s, decision) {
+    if (decision === "pending") {
+      if (s.decision === "pending") return this.ERR_NOT_DECIDED;
+      if (s.annotationKey !== null && s.annotationKey !== undefined) return this.ERR_LINKED;
+      return "";
+    }
+    if (s.decision !== "pending") return this.ERR_NOT_PENDING;
+    if (decision === "accepted" && s.verified !== true) return this.ERR_NOT_VERIFIED;
+    return "";
   },
 
   /**

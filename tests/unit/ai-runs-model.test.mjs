@@ -378,7 +378,27 @@ test("setDecision: accept / reject set decidedAt, undo clears it; unverified can
   assert.equal(M.setDecision(base, "s3", "rejected", LATER).data.runs[0].papers[0].suggestions[1].decision, "rejected");
   assert.deepEqual(plain(M.setDecision(base, "s99", "rejected", LATER)), { ok: false, error: "unknown-suggestion" });
   assert.equal(M.setDecision(base, "s2", "maybe", LATER).error, "invalid");
-  assert.equal(M.setDecision(base, "s2", "accepted", "later").error, "invalid");
+  assert.equal(M.setDecision(base, "s2", "accepted", "later").error, "bad-time");
+  assert.equal(M.setDecision(accepted.data, "s2", "pending", undefined).error, "bad-time");
+});
+
+test("setDecision: the review rules (no re-decision without undo; undo needs a decision and no highlight)", () => {
+  const base = M.savePaper(withRun(), "r1", {
+    itemKey: "EFGH6789", attachmentKey: null, status: "done",
+    suggestions: [{ tag: "A", quote: "Seen.", pageIndex: 1, verified: true }],
+  }).data;
+  frozen(base);
+  const accepted = M.setDecision(base, "s2", "accepted", LATER).data;
+  assert.deepEqual(plain(M.setDecision(accepted, "s2", "rejected", LATER)), { ok: false, error: "not-pending" });
+  assert.deepEqual(plain(M.setDecision(accepted, "s2", "accepted", LATER)), { ok: false, error: "not-pending" });
+  assert.deepEqual(plain(M.setDecision(base, "s2", "pending", LATER)), { ok: false, error: "not-decided" });
+  const rejected = M.setDecision(base, "s2", "rejected", LATER).data;
+  assert.deepEqual(plain(M.setDecision(rejected, "s2", "accepted", LATER)), { ok: false, error: "not-pending" });
+  // Linked to a highlight (010c/010d): undo is refused. (Built by hand: 010b never links.)
+  const linked = JSON.parse(JSON.stringify(accepted));
+  linked.runs[0].papers[0].suggestions[0].annotationKey = "ANNO1234";
+  assert.equal(M.validate(linked).ok, true);
+  assert.deepEqual(plain(M.setDecision(linked, "s2", "pending", LATER)), { ok: false, error: "linked" });
 });
 
 test("deleteRun: removes the run; nextId stays so IDs are never reused", () => {

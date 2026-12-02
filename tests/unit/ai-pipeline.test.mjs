@@ -574,12 +574,49 @@ test("chain: 'Accept all verified in this paper' on a stored paper, persisted on
   assert.equal(bulk.ok, true);
   assert.equal(bulk.changed, 2);
   for (const s of bulk.paper.suggestions) {
+    if (s.decision === paper.suggestions.find((o) => o.id === s.id).decision) continue; // unchanged
     const r = Runs.setDecision(data, s.id, s.decision, LATER);
     assert.equal(r.ok, true, `${s.id}: ${r.error}`);
     data = r.data;
   }
   const decisions = Runs.findRun(data, run.runId).papers[0].suggestions.map((s) => [s.tag, s.decision]);
   assert.deepEqual(plain(decisions).sort(), [["Heat index", "accepted"], ["Hospitalization", "accepted"], ["Temperature", "pending"]]);
+});
+
+test("contract: setDecision() and decide() agree on every review transition", () => {
+  const actionFor = { accepted: "accept", rejected: "reject", pending: "undo" };
+  // decide()'s refusal codes and setDecision()'s refusal codes for the same rule.
+  const sameRule = { [S.ERR_UNVERIFIED]: Runs.ERR_NOT_VERIFIED, [S.ERR_NOT_PENDING]: Runs.ERR_NOT_PENDING,
+    [S.ERR_NOT_DECIDED]: Runs.ERR_NOT_DECIDED, [S.ERR_LINKED]: Runs.ERR_LINKED, [S.ERR_BAD_TIME]: Runs.ERR_BAD_TIME };
+  let checked = 0;
+  for (const from of ["pending", "accepted", "rejected"]) {
+    for (const verified of [true, false]) {
+      if (from === "accepted" && !verified) continue; // not a valid stored state
+      for (const annotationKey of [null, "ANNO1234"]) {
+        if (annotationKey !== null && from === "pending") continue; // linking needs a decision
+        for (const to of ["pending", "accepted", "rejected"]) {
+          for (const now of [LATER, ""]) {
+            const { data, runId } = startedRun();
+            const saved = Runs.savePaper(data, runId, { itemKey: "K1", attachmentKey: null, status: "done",
+              suggestions: [{ tag: "Heat index", quote: "q", pageIndex: 0, verified }] }).data;
+            const raw = JSON.parse(JSON.stringify(saved));
+            const s = raw.runs[0].papers[0].suggestions[0];
+            s.decision = from;
+            s.decidedAt = from === "pending" ? null : NOW;
+            s.annotationKey = annotationKey;
+            assert.equal(Runs.validate(raw).ok, true, `${from} ${verified} ${annotationKey}`);
+            const viaRuns = Runs.setDecision(raw, s.id, to, now);
+            const viaUi = S.decide(s, actionFor[to], now);
+            const label = `${from} (verified ${verified}, link ${annotationKey}) -> ${to}, now "${now}"`;
+            assert.equal(viaRuns.ok, viaUi.ok, `${label}: runs ${viaRuns.error}, ui ${viaUi.error}`);
+            if (!viaUi.ok) assert.equal(viaRuns.error, sameRule[viaUi.error], label);
+            checked++;
+          }
+        }
+      }
+    }
+  }
+  assert.ok(checked >= 30, `${checked} transitions`);
 });
 
 test("chain (AC23): accepted suggestions in ai-runs.json become CSV 'AI' cells; itemKey must be mapped to the row id", async () => {
