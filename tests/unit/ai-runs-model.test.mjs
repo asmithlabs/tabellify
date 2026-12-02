@@ -162,6 +162,7 @@ test("AC26: strict papers — status and reason pairs, keys, no suggestions unle
   rejects((d) => {
     d.runs[0].papers[1].suggestions.push({ ...d.runs[0].papers[0].suggestions[0], id: "s8" });
   }, /not empty/);
+  assert.deepEqual(plain(M.ERROR_REASONS), ["auth", "rate-limit", "spend-limit", "network", "bad-output", "cancelled", "bad-request"]);
   for (const reason of M.ERROR_REASONS) {
     const d = sample();
     d.runs[0].papers[1] = { itemKey: "JKLM2345", attachmentKey: "PDFK9999", status: "error", reason, suggestions: [] };

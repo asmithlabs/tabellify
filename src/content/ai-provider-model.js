@@ -609,8 +609,9 @@ var TabellifyAiProvider = (() => {
    *   { ok: true, status, headers, bodyText } -> { kind: "response", status,
    *       retryAfter: headers["retry-after"] or null, bodyText, nowMs }
    *   { ok: false, error: "aborted" | "timeout" | "network" | "too-large" } -> { kind: error }
-   *   { ok: false, error: "bad-url" | "invalid-request" } -> { kind: "not-sent" }
-   *       (nothing was sent; nextStep() stops the run without retrying)
+   *   { ok: false, error: "bad-url" | "invalid-request" } -> { kind: "not-sent", clientError: error }
+   *       (nothing was sent; nextStep() stops the run without retrying, and names the
+   *       client's code in the decision's `detail`, e.g. "not-sent:bad-url")
    *   anything else -> { kind: "network" }
    * @param {unknown} clientResult  what TabellifyAiClient's send() resolved with
    * @param {number} [nowMs]  the current time, for an HTTP-date retry-after
@@ -629,7 +630,7 @@ var TabellifyAiProvider = (() => {
     }
     const error = clientResult.error;
     if (CLIENT_FAILURES.includes(error)) return { kind: error };
-    if (CLIENT_NOT_SENT.includes(error)) return { kind: "not-sent" };
+    if (CLIENT_NOT_SENT.includes(error)) return { kind: "not-sent", clientError: error };
     return { kind: "network" };
   }
 
@@ -654,7 +655,10 @@ var TabellifyAiProvider = (() => {
       case "network":
         return plain("network");
       case "not-sent":
-        return plain("not-sent");
+        // Only a known client code is passed on (it becomes part of the decision's detail).
+        return CLIENT_NOT_SENT.includes(outcome.clientError)
+          ? { ...plain("not-sent"), clientError: outcome.clientError }
+          : plain("not-sent");
       case "response":
         break;
       default:
@@ -695,6 +699,7 @@ var TabellifyAiProvider = (() => {
   function nextStep(classification, retriesDone = 0) {
     const code = isPlainObject(classification) ? classification.code : "network";
     const ra = isPlainObject(classification) ? classification.retryAfterSeconds : null;
+    const clientError = isPlainObject(classification) ? classification.clientError : undefined;
     const canRetry = Number.isInteger(retriesDone) && retriesDone >= 0 && retriesDone < RETRY.maxRetries;
     const backoff = () => RETRY.backoffMs[Math.min(retriesDone, RETRY.backoffMs.length - 1)];
     const stop = (reason, detail) => ({ action: "stop-run", reason, detail });
@@ -718,8 +723,9 @@ var TabellifyAiProvider = (() => {
         // The client refused the request before sending it (a URL outside the provider's
         // base URL, or a malformed descriptor or key). Nothing reached the provider, and the
         // next paper's request would be refused the same way, so retrying cannot help. Stored
-        // with the same reason as a 400 (see spec Q23).
-        return stop("bad-request", "not-sent");
+        // with the same reason as a 400 (see spec Q23); the detail names the client's code
+        // ("not-sent:bad-url", "not-sent:invalid-request") for Debug Output and the run log.
+        return stop("bad-request", CLIENT_NOT_SENT.includes(clientError) ? `not-sent:${clientError}` : "not-sent");
       case "rate-limit":
         if (Number.isFinite(ra)) {
           if (ra > RETRY.maxRetryAfterSeconds) return stop("rate-limit", "retry-after-too-long");
@@ -945,9 +951,11 @@ var TabellifyAiProvider = (() => {
  * @typedef {{ ok: true, code: "ok", suggestions: Suggestion[], dropped: number, usage: Usage } |
  *   { ok: false, code: ErrorCode, usage: Usage }} ParseResult
  * @typedef {{ code: "ok" | ErrorCode, retryAfterSeconds: number | null, usage: Usage,
- *   ok?: boolean, suggestions?: Suggestion[], dropped?: number }} Classification
+ *   ok?: boolean, suggestions?: Suggestion[], dropped?: number,
+ *   clientError?: "bad-url" | "invalid-request" }} Classification  (`clientError`: not-sent only)
  * @typedef {{ kind: "response", status: number, retryAfter?: string | null, bodyText?: string, nowMs?: number } |
- *   { kind: "timeout" | "aborted" | "network" | "too-large" | "not-sent" }} Outcome
+ *   { kind: "not-sent", clientError?: "bad-url" | "invalid-request" } |
+ *   { kind: "timeout" | "aborted" | "network" | "too-large" }} Outcome
  *   What the client reports (see outcomeFromClient()): an HTTP answer (any status), or how
  *   the request failed (`aborted` = the user's Cancel or the tab closing; `too-large` = body
  *   over 1 MB; `not-sent` = the client refused the request before sending it).

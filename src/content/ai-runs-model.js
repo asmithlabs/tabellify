@@ -106,7 +106,9 @@ var TabellifyAiRuns = {
 
   /** Paper status, and the reasons each status allows (ADR-0024 §1). "done" has none. */
   SKIP_REASONS: Object.freeze(["no-pdf", "no-text", "too-many-pages", "too-large"]),
-  ERROR_REASONS: Object.freeze(["auth", "rate-limit", "spend-limit", "network", "bad-output", "cancelled"]),
+  // "bad-request": the provider refused the request (HTTP 400/404 …, e.g. an unknown model),
+  // or the network client refused to send it (spec Q22/Q23); the run stops at that paper.
+  ERROR_REASONS: Object.freeze(["auth", "rate-limit", "spend-limit", "network", "bad-output", "cancelled", "bad-request"]),
 
   /** Decisions on a suggestion (ADR-0024 §1). */
   DECISIONS: Object.freeze(["pending", "accepted", "rejected"]),

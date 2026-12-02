@@ -505,7 +505,7 @@ test("outcomeFromClient: maps the client's send() result to an Outcome", () => {
   assert.equal(o({ ok: true, status: 200, bodyText: "" }).retryAfter, null);
   assert.equal(o({ ok: true, status: 200, headers: { "retry-after": 5 }, bodyText: "" }).retryAfter, null);
   for (const kind of ["aborted", "timeout", "network", "too-large"]) assert.deepEqual(o({ ok: false, error: kind }), { kind });
-  for (const error of ["bad-url", "invalid-request"]) assert.deepEqual(o({ ok: false, error }), { kind: "not-sent" });
+  for (const error of ["bad-url", "invalid-request"]) assert.deepEqual(o({ ok: false, error }), { kind: "not-sent", clientError: error });
   for (const bad of [null, undefined, "x", { ok: false, error: "strange" }, { ok: false }]) {
     assert.deepEqual(o(bad), { kind: "network" }, JSON.stringify(bad));
   }
@@ -524,6 +524,15 @@ test("not-sent: classified as such and stops the run at once, never retried", ()
       action: "stop-run", reason: "bad-request", detail: "not-sent",
     });
   }
+  // The client's code is passed on as the detail; an unknown one is not.
+  for (const error of ["bad-url", "invalid-request"]) {
+    const cls = M.classify("openai", M.outcomeFromClient({ ok: false, error }));
+    assert.equal(cls.clientError, error);
+    assert.deepEqual(plain(M.nextStep(cls, 0)), { action: "stop-run", reason: "bad-request", detail: `not-sent:${error}` });
+  }
+  const odd = M.classify("openai", { kind: "not-sent", clientError: "</script>" });
+  assert.equal(odd.clientError, undefined);
+  assert.equal(M.nextStep({ code: "not-sent", clientError: "anything" }).detail, "not-sent");
 });
 
 test("parseRetryAfter: seconds and HTTP dates", () => {

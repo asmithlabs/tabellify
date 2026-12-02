@@ -18,8 +18,8 @@
 // { ok: false, error }) into the provider model's Outcome ({ kind, status, retryAfter,
 // bodyText, nowMs }). Keep it in step with the controller when T11 lands.
 //
-// A test marked `todo` here is a CORRECT expectation that the current src/ does not meet
-// (a contract mismatch). It is reported, not fixed: src/ is outside the tester's scope.
+// A test marked `todo` here would be a CORRECT expectation that the current src/ does not
+// meet (a contract mismatch), reported rather than fixed. There are none at the moment.
 //
 // All modules are classic browser scripts; they are loaded into ONE empty node:vm sandbox in
 // the order workspace.xhtml will load them, so their globals can see each other.
@@ -412,11 +412,18 @@ test("contract: every client failure code maps to an Outcome the provider model 
 test("contract: a request the client refuses before sending (bad-url / invalid-request) stops the run without a retry", () => {
   for (const error of [Client.ERRORS.BAD_URL, Client.ERRORS.INVALID_REQUEST]) {
     const outcome = toOutcome({ ok: false, error });
-    assert.deepEqual(plain(outcome), { kind: "not-sent" }, error);
+    assert.deepEqual(plain(outcome), { kind: "not-sent", clientError: error }, error);
     for (let retries = 0; retries <= P.RETRY.maxRetries; retries++) {
       const step = P.nextStep(P.classify("anthropic", outcome), retries);
       assert.equal(step.action, "stop-run", `${error}: ${JSON.stringify(step)}`);
+      assert.equal(step.reason, "bad-request");
+      assert.equal(step.detail, `not-sent:${error}`);
     }
+    // The stopped paper is storable with that reason.
+    const { data, runId } = startedRun();
+    const step = P.nextStep(P.classify("anthropic", outcome), 0);
+    const saved = Runs.savePaper(data, runId, { itemKey: "K1", attachmentKey: null, status: "error", reason: step.reason });
+    assert.equal(saved.ok, true, saved.error);
   }
 });
 
@@ -430,12 +437,6 @@ test("contract: every client error code has an Outcome mapping (none falls back 
 
 test(
   "contract: every paper reason nextStep() can return is a reason ai-runs.json accepts (ADR-0024 §1)",
-  {
-    todo:
-      "MISMATCH: TabellifyAiProvider.nextStep() returns { action:'stop-run', reason:'bad-request' } for a 400/404, " +
-      "but TabellifyAiRuns.ERROR_REASONS (auth, rate-limit, spend-limit, network, bad-output, cancelled) has no " +
-      "'bad-request', so savePaper(status:'error', reason:'bad-request') is refused with 'invalid'.",
-  },
   () => {
     const codes = ["rate-limit", "spend-limit", "auth", "overloaded", "server", "bad-request", "not-sent", "timeout", "network",
       "cancelled", "too-large", "cut-off", "refused", "bad-output"];
@@ -930,11 +931,6 @@ test("AC11 chain: closing the workspace (unload) aborts the request; nothing lef
 
 test(
   "AC24 chain: a 400 (e.g. unknown model) stops the run and the failed paper can be stored",
-  {
-    todo:
-      "MISMATCH: nextStep() gives reason 'bad-request'; TabellifyAiRuns.savePaper() refuses it ('invalid') because " +
-      "ERROR_REASONS has no 'bad-request' (ADR-0024 §1 lists auth, rate-limit, spend-limit, network, bad-output, cancelled).",
-  },
   async () => {
     const { step, saved } = await failOnce(() => ({ status: 400, body: JSON.stringify({ error: { type: "invalid_request_error", message: "model: not found" } }) }));
     assert.equal(step.action, "stop-run");
