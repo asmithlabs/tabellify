@@ -458,7 +458,7 @@ test("AC19 (3.1): an answer that is not JSON of the agreed shape is bad-output",
 
 test("AC19 (3.1): an empty suggestions list is a good answer with nothing in it", () => {
   const r = A.check("{\"suggestions\": []}", { tags: TAGS, text: PAGES });
-  assert.deepEqual(plain(r), { ok: true, suggestions: [], counts: { received: 0, kept: 0, unknownTag: 0, invalid: 0, quoteTooLong: 0, duplicate: 0, unverified: 0, tooShort: 0, pageCorrected: 0 } });
+  assert.deepEqual(plain(r), { ok: true, suggestions: [], counts: { received: 0, kept: 0, unknownTag: 0, invalid: 0, quoteTooLong: 0, duplicate: 0, unverified: 0, tooShort: 0, notChecked: 0, pageCorrected: 0 } });
 });
 
 test("AC19 (3.1, P5): an answer over 1 MB (UTF-8 bytes) is bad-output / too-large", () => {
@@ -486,6 +486,64 @@ test("check: more than 200 suggestions for one paper is bad-output / too-many-su
   assert.equal(A.check(JSON.stringify({ suggestions: many(200) }), { tags: TAGS, text: PAGES }).ok, true);
   assert.deepEqual(plain(A.check(JSON.stringify({ suggestions: many(201) }), { tags: TAGS, text: PAGES })),
     { ok: false, error: "bad-output", detail: A.DETAIL_TOO_MANY });
+});
+
+test("check: bounded work — 200 near-miss quotes on a repetitive 600,000-character page finish quickly", () => {
+  const variants = [
+    { page: "a".repeat(600000), quote: (i) => "a".repeat(15 + i) }, // every place a near match
+    { page: "a".repeat(600000), quote: (i) => "a".repeat(400 + i) + "b" + "a".repeat(400) },
+    { page: "a ".repeat(300000), quote: (i) => "a ".repeat(400) + "b" + i },
+  ];
+  for (const [n, v] of variants.entries()) {
+    const suggestions = Array.from({ length: 200 }, (_, i) => ({ tag: "Heat index", quote: v.quote(i), page: 1 }));
+    for (const text of [[v.page], v.page]) {
+      const started = process.hrtime.bigint();
+      const r = A.check(JSON.stringify({ suggestions }), { tags: TAGS, text });
+      const ms = Number(process.hrtime.bigint() - started) / 1e6;
+      assert.equal(r.ok, true);
+      // Generous bound (a busy CI machine); without the budget these took 10-40 s.
+      assert.ok(ms < 5000, `variant ${n}: ${Math.round(ms)} ms`);
+      assert.equal(r.suggestions.length, 200);
+      assert.ok(r.suggestions.every((s) => s.verified === false));
+      assert.equal(r.counts.unverified + r.counts.notChecked, 200);
+      assert.ok(r.counts.notChecked > 0, `variant ${n}: the budget was used up`);
+    }
+  }
+});
+
+test("check: a normal long paper stays well within the search budget", () => {
+  const words = "the heat index was computed from daily maximum temperature and relative humidity in five cities".split(" ");
+  let seed = 7;
+  const next = () => (seed = (seed * 16807) % 2147483647);
+  const pages = Array.from({ length: 100 }, () => {
+    let t = "";
+    while (t.length < 6000) t += words[next() % words.length] + " ";
+    return t;
+  });
+  const suggestions = Array.from({ length: 200 }, (_, i) => {
+    const p = pages[i % 100];
+    const start = p.indexOf(" ", next() % 5000) + 1;
+    const quote = p.slice(start, p.indexOf(" ", start + 200));
+    return { tag: "Heat index", quote: i % 2 ? quote : `${quote} zebra`, page: ((i * 7) % 100) + 1 };
+  });
+  const r = A.check(JSON.stringify({ suggestions }), { tags: TAGS, text: pages });
+  assert.equal(r.counts.notChecked, 0);
+  assert.equal(r.counts.unverified, 100);
+  assert.equal(r.suggestions.filter((s) => s.verified).length, 100);
+});
+
+test("check: text over the size cap is refused; text that normalising makes too long is not searched", () => {
+  assert.equal(A.LIMITS.textChars, 1200000);
+  const tooBig = A.check('{"suggestions": []}', { tags: TAGS, text: ["x".repeat(700000), "y".repeat(500001)] });
+  assert.deepEqual(plain(tooBig), { ok: false, error: "bad-context", detail: "text-too-large" });
+  assert.equal(A.check('{"suggestions": []}', { tags: TAGS, text: "x".repeat(1200001) }).detail, "text-too-large");
+  // U+FDFA is one character that NFKC turns into 18: 100,000 of them become 1,800,000.
+  const expands = "\uFDFA".repeat(100000) + " The heat index was computed";
+  const r = A.check(JSON.stringify({ suggestions: [{ tag: "Heat index", quote: "The heat index was computed", page: 1 }] }), { tags: TAGS, text: [expands] });
+  assert.equal(r.ok, true);
+  assert.equal(r.suggestions[0].verified, false);
+  assert.equal(r.counts.notChecked, 1);
+  assert.equal(r.counts.unverified, 0);
 });
 
 test("check: a wrong context is refused as bad-context (a programming error)", () => {

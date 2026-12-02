@@ -71,6 +71,8 @@
  * @property {number} unverified  Kept, but the quote was not found
  * @property {number} tooShort  Kept, unverified: the normalised quote is shorter than
  *   LIMITS.quoteMinChars, so it was not looked for (not counted in `unverified`)
+ * @property {number} notChecked  Kept, unverified: the search budget (LIMITS.searchWork) ran
+ *   out, or the normalised text is over LIMITS.textChars (not counted in `unverified`)
  * @property {number} pageCorrected  Kept, quote found on another page than the model said
  *
  * @typedef {{ ok: true, suggestions: Suggestion[], counts: CheckCounts }
@@ -88,8 +90,36 @@ var TabellifyAiSuggestions = {
    * `quoteMinChars`: a quote shorter than this (after normalising) is never VERIFIED. A
    * quote such as "a" or "the" is found in almost any paper, so finding it proves nothing;
    * such a quote is kept, unverified, and counted as `tooShort`.
+   * `textChars`: most characters of paper text check() takes (twice the hard maximum of
+   * characters per paper, ADR-0026 §2, so normalising cannot push sent text over it). More
+   * is a programming error (bad-context); after normalising, more means nothing is searched.
+   * `searchWork`: a budget for one check() call, in work units (each character scanned
+   * counts 1, each character of a quote compared at a hit SEARCH_COMPARE_COST, each near
+   * match SEARCH_STEP_COST; roughly one unit per nanosecond). It keeps a pathological answer (200 quotes that almost match a
+   * repetitive 600,000-character text) from freezing Zotero: once it is used up, the
+   * remaining suggestions are kept unverified and counted as `notChecked`. A normal paper
+   * uses a small part of it.
    */
-  LIMITS: { quoteChars: 1000, suggestionsPerPaper: 200, responseBytes: 1000000, quoteMinChars: 15 },
+  LIMITS: {
+    quoteChars: 1000,
+    suggestionsPerPaper: 200,
+    responseBytes: 1000000,
+    quoteMinChars: 15,
+    textChars: 1200000,
+    searchWork: 300000000,
+  },
+
+  /**
+   * Work units charged for one near match: the quote's start was found but the whole quote
+   * is not there, or it is but not on a word boundary.
+   */
+  SEARCH_STEP_COST: 128,
+
+  /** Work units per character when a whole quote is compared at a hit. */
+  SEARCH_COMPARE_COST: 8,
+
+  /** Length of the start of a quote that is searched for first (see containsWords()). */
+  SEARCH_ANCHOR: 32,
 
   /** Page numbers in the model's answer start at 1 ("page": 1 is the first page). */
   MODEL_FIRST_PAGE: 1,
@@ -229,6 +259,8 @@ var TabellifyAiSuggestions = {
     const paged = Array.isArray(text);
     if (paged ? !text.every((p) => typeof p === "string") : typeof text !== "string") return this.badContext("text");
     if (pageCount !== undefined && !(Number.isInteger(pageCount) && pageCount >= 0)) return this.badContext("pageCount");
+    const rawChars = paged ? text.reduce((n, p) => n + p.length, 0) : text.length;
+    if (rawChars > this.LIMITS.textChars) return this.badContext("text-too-large");
 
     // --- 3.1: the answer must be JSON of the agreed shape, under 1 MB ---
     const parsed = this.parseResponse(response);
@@ -247,8 +279,12 @@ var TabellifyAiSuggestions = {
 
     const pages = paged ? text.map((p) => this.normalizeQuote(p)) : [this.normalizeQuote(text)];
     const knownPageCount = paged ? text.length : pageCount;
+    // The search budget for this call (see LIMITS.searchWork). Text that normalising made
+    // longer than the cap is not searched at all.
+    const overCap = pages.reduce((n, p) => n + p.length, 0) > this.LIMITS.textChars;
+    const budget = { left: overCap ? 0 : this.LIMITS.searchWork, exhausted: overCap };
 
-    const counts = { received: entries.length, kept: 0, unknownTag: 0, invalid: 0, quoteTooLong: 0, duplicate: 0, unverified: 0, tooShort: 0, pageCorrected: 0 };
+    const counts = { received: entries.length, kept: 0, unknownTag: 0, invalid: 0, quoteTooLong: 0, duplicate: 0, unverified: 0, tooShort: 0, notChecked: 0, pageCorrected: 0 };
     /** @type {Map<string, Suggestion>} */
     const byKey = new Map();
 
@@ -290,17 +326,24 @@ var TabellifyAiSuggestions = {
       if (normQuote.length < this.LIMITS.quoteMinChars) {
         // Too short to prove anything: kept, never verified (so never bulk-accepted).
         counts.tooShort++;
+      } else if (budget.exhausted) {
+        // The search budget is used up: kept, unverified, the model's page kept.
+        counts.notChecked++;
       } else {
         if (paged) {
-          const found = this.findPage(pages, normQuote, named);
+          const found = this.findPage(pages, normQuote, named, budget);
           verified = found !== null;
           if (verified && named !== null && found !== named) counts.pageCorrected++;
           // Not found: keep the model's (valid) page so the user can look; it is unverified.
           if (verified) pageIndex = found;
         } else {
-          verified = this.containsWords(pages[0], normQuote);
+          verified = this.containsWords(pages[0], normQuote, budget);
         }
-        if (!verified) counts.unverified++;
+        // A search cut short by the budget is "not checked", not "not found".
+        if (!verified) {
+          if (budget.exhausted) counts.notChecked++;
+          else counts.unverified++;
+        }
       }
 
       byKey.set(key, {
@@ -377,13 +420,15 @@ var TabellifyAiSuggestions = {
    * @param {string[]} pages  Normalised page texts
    * @param {string} normQuote
    * @param {number | null} named
+   * @param {{ left: number, exhausted: boolean } | null} [budget]  see containsWords()
    * @returns {number | null}
    */
-  findPage(pages, normQuote, named) {
-    if (named !== null && this.containsWords(pages[named], normQuote)) return named;
+  findPage(pages, normQuote, named, budget = null) {
+    if (named !== null && this.containsWords(pages[named], normQuote, budget)) return named;
     let best = null;
     for (let i = 0; i < pages.length; i++) {
-      if (i === named || !this.containsWords(pages[i], normQuote)) continue;
+      if (budget?.exhausted) return best;
+      if (i === named || !this.containsWords(pages[i], normQuote, budget)) continue;
       if (named === null) return i;
       if (best === null || Math.abs(i - named) < Math.abs(best - named)) best = i;
     }
@@ -396,23 +441,53 @@ var TabellifyAiSuggestions = {
    * after the match where the quote ends with one. So "ate" is not found in "too late", and
    * "heat" is not found in "heated"; "heat index" is found in "(heat index)". Both texts are
    * normalised already.
+   *
+   * With a `budget`, the work is counted (see LIMITS.searchWork): every character the search
+   * moves over costs 1, every near match SEARCH_STEP_COST. When `budget.left` reaches 0 the
+   * search stops, `budget.exhausted` becomes true and false is returned ("not found within
+   * the budget"; the caller counts it as not checked).
    * @param {string} text
    * @param {string} quote
+   * @param {{ left: number, exhausted: boolean } | null} [budget]
    * @returns {boolean}
    */
-  containsWords(text, quote) {
+  containsWords(text, quote, budget = null) {
+    if (quote === "" || budget?.exhausted) return false;
     const word = /[\p{L}\p{N}\p{M}]/u;
-    if (quote === "") return false;
     // First and last CHARACTER (a code point: an emoji or a rare letter is two UTF-16 units).
     const checkBefore = word.test(String.fromCodePoint(quote.codePointAt(0)));
     const checkAfter = word.test([...quote.slice(-2)].pop());
-    for (let at = text.indexOf(quote); at !== -1; at = text.indexOf(quote, at + 1)) {
+    // Search for the quote's first SEARCH_ANCHOR characters, then compare the rest at each
+    // hit. JavaScript engines search a short pattern in about linear time, but a long one
+    // can take (text length × pattern length) steps on repetitive text; with a short anchor
+    // every hit is a step of this loop, so the budget below sees the real work.
+    const anchor = quote.length > this.SEARCH_ANCHOR ? quote.slice(0, this.SEARCH_ANCHOR) : quote;
+    let from = 0;
+    for (;;) {
+      const at = text.indexOf(anchor, from);
+      if (budget) {
+        // Characters moved over by this indexOf, plus comparing the whole quote at a hit
+        // (comparing costs several times more per character than scanning).
+        budget.left -= (at === -1 ? text.length - from : at - from + quote.length * this.SEARCH_COMPARE_COST) + 1;
+        if (budget.left <= 0) {
+          budget.left = 0;
+          budget.exhausted = true;
+          return false;
+        }
+      }
+      if (at === -1) return false;
+      if (anchor !== quote && !text.startsWith(quote, at)) {
+        if (budget) budget.left -= this.SEARCH_STEP_COST;
+        from = at + 1;
+        continue;
+      }
       const end = at + quote.length;
-      if (checkBefore && at > 0 && /[\p{L}\p{N}\p{M}]$/u.test(text.slice(Math.max(0, at - 2), at))) continue;
-      if (checkAfter && end < text.length && /^[\p{L}\p{N}\p{M}]/u.test(text.slice(end, end + 2))) continue;
-      return true;
+      const badBefore = checkBefore && at > 0 && /[\p{L}\p{N}\p{M}]$/u.test(text.slice(Math.max(0, at - 2), at));
+      const badAfter = !badBefore && checkAfter && end < text.length && /^[\p{L}\p{N}\p{M}]/u.test(text.slice(end, end + 2));
+      if (!badBefore && !badAfter) return true;
+      if (budget) budget.left -= this.SEARCH_STEP_COST;
+      from = at + 1;
     }
-    return false;
   },
 
   /**
