@@ -357,3 +357,115 @@ test("F011 AC14: a missing or odd subcollections list gives an empty cell, never
   assert.doesNotMatch(text, /undefined|null/);
   assert.equal(text, "﻿Title,Subcollection,Tags used (k),Codebook tags (M)\r\nA,,,\r\nB,,,\r\nC,; @x,,\r\n");
 });
+
+// ---------------------------------------------------------------------------------------
+// Feature 010b AC23 (ADR-0024 §5, spec Q11): "Include accepted AI suggestions".
+// Input shape: options = { includeAi: true, aiCells: Map<paper id, Set|Array of tag names> }.
+
+/** The example view with item ids on the papers (as workspace.js's table rows carry). */
+function idView() {
+  const v = exampleView();
+  return frozen({ ...plain(v), papers: plain(v.papers).map((p, i) => ({ ...p, id: 101 + i })) });
+}
+
+/** The exact 0.3.0 text of the spec's example (same golden text as the AC12–AC14 test). */
+const EXAMPLE_TEXT =
+  "﻿,,Exposure,Exposure,Outcome,,\r\n" +
+  "Title,age,Heat index,Temperature,Hospitalization,Tags used (k),Codebook tags (M)\r\n" +
+  "Smith 2020,1,,1,,2,4\r\n" +
+  '"Heat, humidity and health",,1,,,1,4\r\n' +
+  '"\'=HYPERLINK(""https://example.org"",""x"")",,,,,0,4\r\n' +
+  "(untitled),,,,1,1,4\r\n";
+
+/** Accepted AI cells for idView(): some on empty cells, one on a real-tag cell. */
+function aiCells() {
+  return new Map([
+    [101, new Set(["Heat index", "Temperature"])], // Temperature is a real tag: stays "1"
+    [102, ["Hospitalization", "not a column"]], // an array works too; unknown tags ignored
+    [999, new Set(["age"])], // not a row: ignored
+  ]);
+}
+
+test("F010b AC23: option off or absent → byte-identical output for every earlier input", () => {
+  const offs = [
+    undefined,
+    {},
+    { includeAi: false, aiCells: aiCells() },
+    { includeAi: "true", aiCells: aiCells() }, // only the value true turns it on
+    { aiCells: aiCells() },
+  ];
+  // Every view shape the earlier tests use: two header rows, one header row, no tags,
+  // counting off, the Subcollection column, odd values, and the same rows with ids.
+  const views = [
+    [exampleView(), LABELS],
+    [idView(), LABELS],
+    [frozen({ ...plain(exampleView()), counting: false }), LABELS],
+    [frozen({ ...plain(exampleView()), papers: [] }), LABELS],
+    [frozen({ counting: false, groups: [], papers: [{ id: 101, title: "P", untitled: false, count: 0, total: 0, groups: [] }] }), LABELS],
+    [frozen({ counting: true, groups: [{ id: "ungrouped", run: 0, name: "", tags: ["a"], ungrouped: true }], papers: [{ id: 101, title: "x", untitled: false, count: 1, total: 1, groups: [{ present: ["a"] }] }] }), LABELS],
+    [placeView(), PLACE_LABELS],
+    [frozen({ groups: [{ id: "g", name: null, tags: [undefined] }], papers: [{ title: null, groups: [{ present: null }] }] }), frozen({})],
+  ];
+  assert.equal(C.build(exampleView(), LABELS).text, EXAMPLE_TEXT);
+  for (const [view, labels] of views) {
+    const before = C.build(view, labels);
+    for (const options of offs) {
+      const after = C.build(view, labels, options);
+      assert.equal(after.text, before.text);
+      assert.deepEqual(plain(after.stats), plain(before.stats));
+      assert.deepEqual(plain(C.rows(view, labels, options)), plain(C.rows(view, labels)));
+    }
+  }
+  assert.equal(C.build(idView(), LABELS, { includeAi: false, aiCells: aiCells() }).text, EXAMPLE_TEXT);
+});
+
+test("F010b AC23: option on → AI cells written as AI; real tags stay 1; k, M and stats unchanged", () => {
+  const off = C.build(idView(), LABELS);
+  const on = C.build(idView(), LABELS, { includeAi: true, aiCells: aiCells() });
+  assert.equal(
+    on.text,
+    "﻿,,Exposure,Exposure,Outcome,,\r\n" +
+      "Title,age,Heat index,Temperature,Hospitalization,Tags used (k),Codebook tags (M)\r\n" +
+      "Smith 2020,1,AI,1,,2,4\r\n" +
+      '"Heat, humidity and health",,1,,AI,1,4\r\n' +
+      '"\'=HYPERLINK(""https://example.org"",""x"")",,,,,0,4\r\n' +
+      "(untitled),,,,1,1,4\r\n",
+  );
+  assert.deepEqual(plain(on.stats), plain(off.stats));
+  assert.doesNotMatch(on.text, /✓/);
+});
+
+test("F010b AC23: AI cells with counting off, the Subcollection column, and one header row", () => {
+  const v = placeView();
+  const view = frozen({ ...plain(v), counting: false, papers: plain(v.papers).map((p, i) => ({ ...p, id: `k${i}` })) });
+  const rows = plain(C.rows(view, PLACE_LABELS, { includeAi: true, aiCells: new Map([["k3", ["age"]]]) }));
+  assert.deepEqual(rows[5], ["(untitled)", "", "AI", "", "", "1", "", ""]);
+
+  const one = frozen({ counting: true, groups: [{ id: "ungrouped", run: 0, name: "", tags: ["a", "b"], ungrouped: true }], papers: [{ id: 1, title: "x", untitled: false, count: 1, total: 2, groups: [{ present: ["a"] }] }] });
+  assert.equal(
+    C.build(one, LABELS, { includeAi: true, aiCells: new Map([[1, new Set(["a", "b"])]]) }).text,
+    "﻿Title,a,b,Tags used (k),Codebook tags (M)\r\nx,1,AI,1,2\r\n",
+  );
+});
+
+test("F010b AC23: odd aiCells values are ignored; the escaping and formula guard are unchanged", () => {
+  const view = idView();
+  for (const aiCells of [undefined, null, {}, [], new Map([[101, "Heat index"]]), new Map([[101, null]]), new Map([[101, 5]])]) {
+    assert.equal(C.build(view, LABELS, { includeAi: true, aiCells }).text, EXAMPLE_TEXT);
+  }
+  // A column whose tag text needs guarding: the header is guarded as before; the cell is "AI".
+  const guarded = frozen({ counting: true, groups: [{ id: "g", name: "=grp", tags: ["-tag", "a,b"] }], papers: [{ id: 7, title: "@t", untitled: false, count: 0, total: 2, groups: [] }] });
+  assert.equal(
+    C.build(guarded, LABELS, { includeAi: true, aiCells: new Map([[7, ["-tag", "a,b"]]]) }).text,
+    "﻿,\"'=grp\",\"'=grp\",,\r\nTitle,\"'-tag\",\"a,b\",Tags used (k),Codebook tags (M)\r\n\"'@t\",AI,AI,0,2\r\n",
+  );
+  assert.equal(C.field(C.AI_CELL), "AI");
+});
+
+test("F010b AC23: inputs are not mutated", () => {
+  const cells = aiCells();
+  const snapshot = JSON.stringify([...cells].map(([k, v]) => [k, [...v]]));
+  const options = frozen({ includeAi: true, aiCells: cells });
+  C.build(idView(), LABELS, options);
+  assert.equal(JSON.stringify([...cells].map(([k, v]) => [k, [...v]])), snapshot);
+});
