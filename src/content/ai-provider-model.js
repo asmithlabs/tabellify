@@ -383,7 +383,8 @@ var TabellifyAiProvider = (() => {
 
   /**
    * Turn the model's JSON text into fresh, typed suggestion objects (ADR-0026 §5 P7): only
-   * `tag`, `quote`, `page` are copied; wrong types are dropped and counted. Deeper checks
+   * `tag`, `quote`, `page` are copied; an entry whose tag or quote is not a string is dropped
+   * and counted; a page that is not a whole number becomes null. Deeper checks
    * (known tags, quote found in the paper, page range) are ai-suggestions-model.js's job.
    * @returns {{ ok: true, suggestions: Suggestion[], dropped: number } | { ok: false }}
    */
@@ -398,13 +399,10 @@ var TabellifyAiProvider = (() => {
     const suggestions = [];
     let dropped = 0;
     for (const s of data.suggestions) {
-      if (
-        isPlainObject(s) &&
-        typeof s.tag === "string" &&
-        typeof s.quote === "string" &&
-        Number.isSafeInteger(s.page)
-      ) {
-        suggestions.push({ tag: s.tag, quote: s.quote, page: s.page });
+      if (isPlainObject(s) && typeof s.tag === "string" && typeof s.quote === "string") {
+        // ADR-0024 §3.4: a page that is not a whole number is IGNORED, not a reason to drop
+        // the suggestion: the quote is still looked for in the text (page null = unknown).
+        suggestions.push({ tag: s.tag, quote: s.quote, page: Number.isSafeInteger(s.page) ? s.page : null });
       } else {
         dropped++;
       }
@@ -883,7 +881,8 @@ var TabellifyAiProvider = (() => {
  * @typedef {{ papersPerRun: number, pagesPerPaper: number, charsPerPaper: number,
  *   inputTokensPerRun: number, outputTokensPerRequest: number, responseBytes: number }} RunLimits
  * @typedef {{ inputTokens: number, outputTokens: number }} Usage
- * @typedef {{ tag: string, quote: string, page: number }} Suggestion
+ * @typedef {{ tag: string, quote: string, page: number | null }} Suggestion  (page null = not a
+ *   whole number in the answer; ai-suggestions-model.js then looks for the quote on every page)
  * @typedef {"rate-limit" | "spend-limit" | "auth" | "overloaded" | "server" | "bad-request" |
  *   "timeout" | "network" | "cancelled" | "too-large" | "cut-off" | "refused" | "bad-output" |
  *   "not-sent"} ErrorCode

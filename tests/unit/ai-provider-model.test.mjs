@@ -360,11 +360,30 @@ test("answer extraction copies known fields only (__proto__, extra keys, wrong t
     '{"tag":"D","quote":"q5","page":7}],"__proto__":{"evil":1},"more":1}';
   const r = M.parseResponse("anthropic", anthropicBody({ content: [{ type: "text", text }] }));
   assert.equal(r.ok, true);
-  assert.deepEqual(plain(r.suggestions), [{ tag: "A", quote: "q1", page: 1 }, { tag: "D", quote: "q5", page: 7 }]);
-  assert.equal(r.dropped, 5);
+  // ADR-0024 §3.4: an invalid page is ignored (null), the entry is kept.
+  assert.deepEqual(plain(r.suggestions), [
+    { tag: "A", quote: "q1", page: 1 },
+    { tag: "B", quote: "q3", page: null },
+    { tag: "C", quote: "q4", page: null },
+    { tag: "D", quote: "q5", page: 7 },
+  ]);
+  assert.equal(r.dropped, 3);
   for (const s of r.suggestions) assert.deepEqual(Object.keys(s), ["tag", "quote", "page"]);
   assert.equal(r.suggestions[0].polluted, undefined);
   assert.equal({}.polluted, undefined);
+});
+
+test("answer extraction: a missing, null, unsafe or non-number page keeps the entry with page null", () => {
+  const text = JSON.stringify({ suggestions: [
+    { tag: "A", quote: "q1" },
+    { tag: "A", quote: "q2", page: null },
+    { tag: "A", quote: "q3", page: 1e20 },
+    { tag: "A", quote: "q4", page: [1] },
+  ] });
+  const r = M.parseResponse("openai", openaiBody({ output: [{ type: "message", content: [{ type: "output_text", text }] }] }));
+  assert.equal(r.ok, true);
+  assert.equal(r.dropped, 0);
+  assert.deepEqual(plain(r.suggestions).map((s) => s.page), [null, null, null, null]);
 });
 
 test("OpenAI success: answer and usage", () => {

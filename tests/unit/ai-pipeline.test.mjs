@@ -669,6 +669,18 @@ test("chain: contextFor() built from the buildPaperRequest() inputs checks the t
   }
 });
 
+test("chain: an answer entry with an invalid page reaches check() with page null and is still verified (ADR-0024 §3.4)", () => {
+  const quote = S.normalizeQuote(PAPER.pages[1]).split(" ").slice(0, 6).join(" ");
+  const answer = { suggestions: [{ tag: "Temperature", quote, page: "2" }] };
+  const cls = P.classify("anthropic", { kind: "response", status: 200, bodyText: anthropicBody(answer) });
+  assert.equal(cls.code, "ok");
+  assert.equal(cls.dropped, 0);
+  const checked = S.check({ suggestions: cls.suggestions }, S.contextFor({ pages: PAPER.pages }, TAGS));
+  assert.equal(checked.suggestions.length, 1);
+  assert.equal(checked.suggestions[0].verified, true);
+  assert.equal(checked.suggestions[0].pageIndex, 1, "found on page 2");
+});
+
 test(
   "chain: whether a page was checked survives savePaper (spec 'Text source and pages': 'p. N (not checked)')",
   {
