@@ -212,8 +212,8 @@ test("AC25 (Anthropic): structured output via output_config, no deprecated/forbi
   const body = JSON.parse(r.body);
   assert.deepEqual(Object.keys(body).sort(), ["max_tokens", "messages", "model", "output_config", "system"]);
   assert.equal(body.model, "claude-opus-5-5");
-  assert.equal(body.max_tokens, 4000);
-  assert.deepEqual(body.output_config, { format: { type: "json_schema", schema: plain(M.ANSWER_SCHEMA) } });
+  assert.equal(body.max_tokens, 8000);
+  assert.deepEqual(body.output_config, { format: { type: "json_schema", schema: plain(M.ANSWER_SCHEMA) }, effort: "low" });
   for (const k of ["output_format", "thinking", "temperature", "top_p", "top_k", "tools", "metadata"]) {
     assert.equal(Object.hasOwn(body, k), false, k);
   }
@@ -231,6 +231,17 @@ test("AC25 (OpenAI): text.format json_schema strict, store false, max_output_tok
     format: { type: "json_schema", name: "tabellify_suggestions", strict: true, schema: plain(M.ANSWER_SCHEMA) },
   });
   for (const k of ["temperature", "top_p", "user", "metadata", "tools", "previous_response_id"]) assert.equal(Object.hasOwn(body, k), false, k);
+  assert.doesNotMatch(r.body, /effort/, "no effort field for OpenAI");
+  // Default output cap: 8,000.
+  assert.equal(JSON.parse(M.buildPaperRequest("openai", { model: TEST_MODEL, paper: paperWithEverything, tags: tagsWithHints }).body).max_output_tokens, 8000);
+});
+
+test("Test-key requests carry no effort and keep their tiny output cap", () => {
+  for (const provider of ["anthropic", "openai"]) {
+    const body = M.buildTestKeyRequest(provider, provider === "anthropic" ? "claude-sonnet-5-5" : TEST_MODEL).body;
+    assert.doesNotMatch(body, /effort|output_config/, provider);
+    assert.match(body, /"max_(?:output_)?tokens":16/, provider);
+  }
 });
 
 test("answer schema is { suggestions: [{ tag, quote, page }] }, strict-compatible", () => {
@@ -625,7 +636,7 @@ test("AC24: 50% early stop", () => {
 
 test("AC24: run limit defaults and hard maxima", () => {
   assert.deepEqual(plain(M.DEFAULT_LIMITS), {
-    papersPerRun: 25, pagesPerPaper: 60, charsPerPaper: 400000, inputTokensPerRun: 1000000, outputTokensPerRequest: 4000, responseBytes: 1000000,
+    papersPerRun: 25, pagesPerPaper: 60, charsPerPaper: 400000, inputTokensPerRun: 1000000, outputTokensPerRequest: 8000, responseBytes: 1000000,
   });
   assert.deepEqual(plain(M.HARD_MAX_LIMITS), {
     papersPerRun: 100, pagesPerPaper: 100, charsPerPaper: 600000, inputTokensPerRun: 3000000, outputTokensPerRequest: 8000, responseBytes: 1000000,
@@ -642,7 +653,7 @@ test("AC24: user limits can be lowered, never exceed the hard maximum", () => {
     pagesPerPaper: 100, // clamped to the hard maximum
     charsPerPaper: 400000, // 0 is not a valid limit → default
     inputTokensPerRun: 1000000, // not a whole number → default
-    outputTokensPerRequest: 4000, // a string → default
+    outputTokensPerRequest: 8000, // a string → default
     responseBytes: 1000000, // fixed
   });
   assert.equal(M.resolveLimits({ outputTokensPerRequest: 99999 }).outputTokensPerRequest, 8000);
@@ -664,7 +675,7 @@ test("AC24: estimate = chars ÷ 4 (low) to ÷ 4 × 1.35 (high), plus the fixed p
   assert.ok(Math.abs(more.inputTokens.high - base.inputTokens.high - 13500) <= 1);
   assert.ok(more.inputTokens.high >= Math.floor(more.inputTokens.low * 1.35));
   // Output: max output tokens per paper (high), a quarter of it (low).
-  assert.deepEqual(plain(more.outputTokens), { low: 1000, high: 4000 });
+  assert.deepEqual(plain(more.outputTokens), { low: 2000, high: 8000 });
   const lowered = M.estimate({ provider: "anthropic", model: "claude-sonnet-5-5", papers: [{ chars: 1, pages: 1 }, { chars: 1, pages: 1 }], tags: tags1, limits: { outputTokensPerRequest: 2000 } });
   assert.deepEqual(plain(lowered.outputTokens), { low: 1000, high: 4000 });
   // More pages and longer hints/titles cost more.

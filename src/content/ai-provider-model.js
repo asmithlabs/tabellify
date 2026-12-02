@@ -104,13 +104,17 @@ var TabellifyAiProvider = (() => {
     openai: Object.freeze({ asOf: null, sourceUrl: null, models: Object.freeze({}) }),
   });
 
-  /** Run limits (ADR-0026 §2): defaults, and the hard maxima a user may never exceed. */
+  /**
+   * Run limits (ADR-0026 §2): defaults, and the hard maxima a user may never exceed.
+   * `outputTokensPerRequest` defaults to the hard maximum, 8,000 (spec Q21, owner decision
+   * 2026-12-02): a model's thinking counts as output, so a lower cap cut long answers off.
+   */
   const DEFAULT_LIMITS = Object.freeze({
     papersPerRun: 25,
     pagesPerPaper: 60,
     charsPerPaper: 400000,
     inputTokensPerRun: 1000000,
-    outputTokensPerRequest: 4000,
+    outputTokensPerRequest: 8000,
     responseBytes: 1000000,
   });
   const HARD_MAX_LIMITS = Object.freeze({
@@ -159,6 +163,14 @@ var TabellifyAiProvider = (() => {
   /** Longest quote the model may give (ADR-0024 §2) and most suggestions per paper. */
   const QUOTE_MAX = 1000;
   const SUGGESTIONS_MAX = 200;
+
+  /**
+   * Anthropic "effort" for a paper request (spec Q21): how much the model thinks before it
+   * answers. Thinking tokens are billed as output and count against max_tokens; finding and
+   * copying quotes needs little of it, so "low" keeps answers from being cut off and costs
+   * down. Sent as `output_config.effort`; OpenAI and Test-key requests have no such field.
+   */
+  const ANTHROPIC_PAPER_EFFORT = "low";
 
   /** Name of the structured-output schema (OpenAI requires a name; harmless elsewhere). */
   const SCHEMA_NAME = "tabellify_suggestions";
@@ -383,7 +395,8 @@ var TabellifyAiProvider = (() => {
 
   /**
    * The request for one paper (010b). Structured output, no sampling parameters, no
-   * thinking settings, no tools, no user identifier (ADR-0021 §5–§6, ADR-0023 §3, ADR-0026 §5).
+   * thinking settings, no tools, no user identifier (ADR-0021 §5–§6, ADR-0023 §3, ADR-0026 §5);
+   * Anthropic requests also set `output_config.effort` (ANTHROPIC_PAPER_EFFORT, spec Q21).
    * Throws TypeError "ai-paper-too-large" when the paper has more pages than pagesPerPaper or
    * more characters of page text than charsPerPaper (the run's limits), "ai-tag-too-long" /
    * "ai-hint-too-long" for a tag name over 200 / a hint over 500 characters. The title is
@@ -410,7 +423,7 @@ var TabellifyAiProvider = (() => {
         max_tokens: maxOut,
         system: SYSTEM_PROMPT,
         messages: [{ role: "user", content: items.map((text) => ({ type: "text", text })) }],
-        output_config: { format: { type: "json_schema", schema: jsonCopy(ANSWER_SCHEMA) } },
+        output_config: { format: { type: "json_schema", schema: jsonCopy(ANSWER_SCHEMA) }, effort: ANTHROPIC_PAPER_EFFORT },
       });
     }
     return descriptor(provider, {
