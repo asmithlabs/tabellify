@@ -107,8 +107,11 @@ var TabellifyAiSuggestions = {
    * normalising, is never VERIFIED. A quote such as "a", "to" or a row of dots is found in
    * almost any paper, so finding it proves nothing; such a quote is kept, unverified, and
    * counted as `tooShort`. Short real evidence such as "n = 120" or "p < 0.05" passes.
-   * `bulkAcceptMinChars`: "Accept all verified" leaves a verified quote shorter than this
-   * (normalised characters) pending, so the user looks at it before accepting it one by one.
+   * `bulkAcceptMinWordChars`, `bulkAcceptMinWords`: "Accept all verified" accepts a
+   * verified quote only when its normalised text has at least this many letters or digits
+   * AND at least this many WORDS (runs of 3 or more letters, so "et", "al" or "n" are not
+   * words), and is not mostly a web address, DOI or number (see canBulkAccept()). Any other
+   * verified quote stays pending, so the user looks at it before accepting it one by one.
    * `textChars`: most characters of paper text check() takes (twice the hard maximum of
    * characters per paper, ADR-0026 §2, so normalising cannot push sent text over it). More
    * is a programming error (bad-context); after normalising, more means nothing is searched.
@@ -123,7 +126,8 @@ var TabellifyAiSuggestions = {
     suggestionsPerPaper: 200,
     responseBytes: 1000000,
     quoteMinWordChars: 3,
-    bulkAcceptMinChars: 15,
+    bulkAcceptMinWordChars: 10,
+    bulkAcceptMinWords: 2,
     textChars: 1200000,
     searchWork: 800000000,
   }),
@@ -425,6 +429,24 @@ var TabellifyAiSuggestions = {
    */
   get NO_SPACE_SCRIPT_RE() {
     return /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Thai}\p{scx=Lao}\p{scx=Khmer}\p{scx=Myanmar}]/u;
+  },
+
+  /** A WORD for the bulk rule (LIMITS.bulkAcceptMinWords): 3 or more letters in a row. */
+  get BULK_WORD_RE() {
+    return /(?:\p{L}\p{M}*){3,}/gu;
+  },
+
+  /** A digit (\p{N}), for the "mostly digits" part of the bulk rule. */
+  get DIGIT_RE() {
+    return /\p{N}/gu;
+  },
+
+  /**
+   * A web address or DOI in a quote: "://", "doi.org", or a DOI prefix such as "10.1016/".
+   * Such a quote is a reference, not evidence, so it is never accepted in bulk.
+   */
+  get LINK_RE() {
+    return /:\/\/|doi\.org|\b10\.\d{4,}\//i;
   },
 
   /** A letter, digit or combining mark: a character inside a word. */
@@ -1038,7 +1060,8 @@ var TabellifyAiSuggestions = {
   /**
    * Numbers for the bulk buttons and their inline confirmation ("Accept 5 verified
    * suggestions?"). `bulkAcceptable` is how many "Accept all verified" accepts (pending,
-   * verified and not short, see canBulkAccept()); the confirmation shows that number.
+   * verified and passing the bulk rule of canBulkAccept()); the confirmation shows that
+   * number.
    * @param {{ suggestions: Suggestion[] }} paper
    * @returns {{ pending: number, verifiedPending: number, bulkAcceptable: number }}
    */
@@ -1057,20 +1080,32 @@ var TabellifyAiSuggestions = {
   },
 
   /**
-   * Whether "Accept all verified" accepts this suggestion: it can be accepted, and its quote
-   * has at least LIMITS.bulkAcceptMinChars normalised characters. A short verified quote
-   * ("n = 120") is real evidence but proves less, so it is accepted one by one only.
+   * Whether "Accept all verified" accepts this suggestion (ADR-0024 Amendment 2): it can be
+   * accepted, and its normalised quote
+   *   - has at least LIMITS.bulkAcceptMinWordChars letters or digits (punctuation and
+   *     spaces do not count, so a row of dots with a page number is not enough);
+   *   - has at least LIMITS.bulkAcceptMinWords words (BULK_WORD_RE: 3 or more letters in a
+   *     row, so a citation such as "et al., 2020; Smith" has one);
+   *   - is not a web address or DOI (LINK_RE), and not mostly digits (more than half of its
+   *     letters and digits are digits: "312 456 789 1011").
+   * Short or odd verified quotes ("n = 120") can be real evidence, but prove less, so they
+   * are accepted one by one only.
    * @param {Suggestion} suggestion
    */
   canBulkAccept(suggestion) {
-    return this.canAccept(suggestion) && typeof suggestion.quote === "string" &&
-      this.normalizeQuote(suggestion.quote).length >= this.LIMITS.bulkAcceptMinChars;
+    if (!this.canAccept(suggestion) || typeof suggestion.quote !== "string") return false;
+    const norm = this.normalizeQuote(suggestion.quote);
+    const wordChars = this.wordCharCount(norm);
+    if (wordChars < this.LIMITS.bulkAcceptMinWordChars) return false;
+    if ((norm.match(this.BULK_WORD_RE)?.length ?? 0) < this.LIMITS.bulkAcceptMinWords) return false;
+    if (this.LINK_RE.test(norm)) return false;
+    return (norm.match(this.DIGIT_RE)?.length ?? 0) * 2 <= wordChars;
   },
 
   /**
    * "Accept all verified in this paper" (spec Q10): every PENDING, VERIFIED suggestion whose
-   * quote is not short (canBulkAccept()) is accepted. Unverified ones, short ones and
-   * already decided ones are left as they are.
+   * quote passes the bulk rule (canBulkAccept()) is accepted. Unverified ones, ones the bulk
+   * rule leaves out and already decided ones are left as they are.
    * @template {{ suggestions: Suggestion[] }} P
    * @param {P} paper
    * @param {string} now

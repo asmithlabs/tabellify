@@ -255,8 +255,9 @@ test("check: short real evidence with 3 or more letters or digits is verified", 
   assert.equal(r.counts.tooShort, 0);
 });
 
-test("Review (Q10): Accept all verified leaves a verified quote under 15 characters pending; one-by-one accept works", () => {
-  assert.equal(A.LIMITS.bulkAcceptMinChars, 15);
+test("Review (Q10): Accept all verified leaves a verified quote with under 10 letters or digits pending; one-by-one accept works", () => {
+  assert.equal(A.LIMITS.bulkAcceptMinWordChars, 10);
+  assert.equal(A.LIMITS.bulkAcceptMinWords, 2);
   const text = ["Patients: n = 1200 in all. The heat index was computed daily."];
   const r = run([
     { tag: "Heat index", quote: "n = 1200 i", page: 1 }, // ends inside the word "in"
@@ -970,4 +971,37 @@ test("check (Amendment 2): a hyphen in the paper, also one removed at a line end
   // No hyphen, no boundary: "heat" is still not found inside "wheat".
   assert.equal(ask("heat harvest", ["The wheat harvest failed."]).verified, false);
   assert.equal(ask("elated mortality", ["Heat-related mortality"]).verified, false);
+});
+
+test("Review (Amendment 2): the bulk rule counts letters, digits and words, and skips links, DOIs and numbers", () => {
+  const verified = (quote) => ({ tag: "Heat index", quote, pageIndex: 0, checkState: "found", verified: true,
+    decision: "pending", decidedAt: null, annotationKey: null });
+  for (const quote of [
+    "https://doi.org/10.1016/j.",
+    "et al., 2020; Smith",
+    ". . . . . . . 123",
+    "312 456 789 1011",
+    "see doi.org for the data set",
+    "data at 10.1016/j.envres.2020 and more text",
+    "available from ftp://example.org/data files",
+    "Table 3 1990 2000 2010 2020 ab", // digits more than half
+    "Heatwaves", // one word only
+  ]) {
+    assert.equal(A.canBulkAccept(verified(quote)), false, quote);
+    assert.equal(A.canAccept(verified(quote)), true, `${quote}: still accepted one by one`);
+  }
+  for (const quote of [
+    "The heat index was computed from daily data.",
+    "n = 1200 patients were enrolled",
+    "rose by 4.2 % on hot days",
+    "Mortality rose 12% in 2003",
+  ]) {
+    assert.equal(A.canBulkAccept(verified(quote)), true, quote);
+  }
+  // pendingCounts().bulkAcceptable follows the same rule.
+  const paper = { suggestions: ["et al., 2020; Smith", "312 456 789 1011", "The heat index was computed"].map(verified) };
+  assert.deepEqual(plain(A.pendingCounts(paper)), { pending: 3, verifiedPending: 3, bulkAcceptable: 1 });
+  const bulk = A.acceptAllVerified(paper, NOW);
+  assert.equal(bulk.changed, 1);
+  assert.deepEqual(plain(bulk.paper.suggestions.map((s) => s.decision)), ["pending", "pending", "accepted"]);
 });
