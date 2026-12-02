@@ -3,6 +3,8 @@
 - **Status:** Accepted (owner, 2026-11-18)
 - **Date:** 2026-11-18
 - **Deciders:** Antonio Smith (owner), Claude (architect, drafted)
+- **Amended:** Amendment 1 (2026-12-02, owner-approved): Anthropic `effort` and the output
+  token default (§2). See the section "Amendment 1" below.
 - **Related:** ADR-0021 (providers), ADR-0022 (key), ADR-0023 (consent, what is sent),
   ADR-0024 (verification of suggestions), ADR-0025 (writes), ADR-0011 (security review: "future
   AI features (prompt injection, API keys, data sent externally)"), Feature 010 spec
@@ -109,6 +111,57 @@ separate content items per page so paper text cannot "close" a delimiter.
 | P7 | JSON tricks (`__proto__`, extra keys, wrong types) | Parse, then copy only known fields into fresh objects; check types and lengths; ignore everything else |
 | P8 | A request goes to an unexpected host | Two hard-coded hosts, `redirect: "error"`, network static guard (ADR-0021 §9) |
 | P9 | Secrets or paper text in logs | Debug Output gets counts, codes and timings only (ADR-0023 §4); static test on `Zotero.debug` arguments in AI files |
+
+## Amendment 1 (2026-12-02, owner-approved)
+
+The owner decided spec 010 question Q21 on 2026-12-02 (recommended option c: lower effort
+**and** a higher output limit). The decision above stands; §2 changes as follows.
+
+**Why.** Current Claude models think before they answer, and the thinking counts toward the
+output limit. Anthropic's [Effort page](https://platform.claude.com/docs/en/build-with-claude/effort)
+(read 2026-12-02): Claude Sonnet 5.5 "Thinking counts toward `max_tokens` even when the
+thinking content isn't returned"; Claude Haiku 5.5 "Thinking is on by default and counts
+toward `max_tokens`"; Claude Opus 5.5 "Adaptive thinking is always on and can't be turned
+off". With 4,000 output tokens, thinking could use up the limit, the answer would be cut off
+(paper `error` / `bad-output`), and the user would pay for a paper with no suggestions.
+(Teaching note: "effort" is a request setting that tells the model how much work to put
+into its answer, thinking included. The page: "Set `output_config.effort` on the request",
+levels `low`, `medium`, `high`, `xhigh`, `max`; `low` is "Most efficient … Simpler tasks that
+need the best speed and lowest costs". Finding quotes is extraction work. "Effort is a
+behavioral signal, not a strict token budget", so the higher limit is still needed.)
+
+**Changes.**
+1. **Anthropic per-paper requests send `output_config.effort: "low"`**, in the same
+   `output_config` object as the structured-output format:
+   ```json
+   "output_config": { "format": { "type": "json_schema", "schema": { "…": "…" } }, "effort": "low" }
+   ```
+   No `thinking` field is sent (it would need per-model bodies; spec Q21 option d was not
+   chosen).
+2. **§2 row "Output tokens per request" becomes: default 8,000, hard maximum 8,000** (was
+   default 4,000). The limits table has one row for both providers, so the new default also
+   sets OpenAI's `max_output_tokens`.
+3. **OpenAI requests are otherwise unchanged:** no effort or reasoning field, because the
+   OpenAI equivalent is **UNVERIFIED** (spec Q20).
+4. **The Test-key request is unchanged** (`max_tokens: 16`, no effort field; ADR-0021
+   Amendment 1).
+
+**Consequences.**
+- **Cost estimate (§3):** the high end counts `max_tokens` per paper, so the output part of
+  every high estimate doubles. Example: 25 papers × 8,000 = 200,000 output tokens; at
+  Claude Sonnet 5.5's listed USD 10 per million output tokens that is at most USD 2.00 of
+  output (was USD 1.00). The low end (a quarter) rises the same way. Input estimates do not
+  change.
+- **Lower quality risk:** `low` effort may miss some passages; checked on the 3-paper test
+  collection in T14.
+- **UNVERIFIED until T14:** the Effort page shows `effort` and the Structured outputs page
+  shows `format`, each inside `output_config`, but no example sends both in one request. If
+  Anthropic refuses the combination, or a model typed with "Other model ID…" does not
+  support effort, the answer is a 400, which stops the run with reason `bad-request`
+  (ADR-0024 Amendment 1) without further paid requests. How to verify: the T14 owner smoke
+  test with a curated model; Debug Output shows the paper status.
+- **Follow-up:** developer changes `buildPaperRequest()` and `DEFAULT_LIMITS` in
+  `src/content/ai-provider-model.js` and their unit tests (spec AC24, AC25).
 
 ## Alternatives considered
 

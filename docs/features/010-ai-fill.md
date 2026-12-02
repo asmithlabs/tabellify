@@ -136,7 +136,7 @@ Output captured to `build/debug-N.txt`).
 - [ ] AC8 `[auto]` Write guard: a new pattern "Services.logins write" is denied everywhere
   except `content/ai-key-store.js` (and the uninstall cleanup, named in T6 since 2026-12-02); `removeAllLogins` is
   denied everywhere.
-- [ ] AC9 `[auto]` Unit: the Test-key request bodies and headers match ADR-0021 §6 exactly
+- [ ] AC9 `[auto]` Unit: the Test-key request bodies and headers match ADR-0021 §6 (bodies quoted in its Amendment 1 §A1.1) exactly
   (Anthropic `anthropic-version: 2026-10-21`, no `temperature` / `top_p` / `top_k`; OpenAI
   `store: false`), and contain no library data.
 - [ ] AC10 `[auto]` Static: no `Zotero.debug(` / `Zotero.logError(` call in AI files passes a
@@ -165,7 +165,16 @@ Output captured to `build/debug-N.txt`).
 - [ ] AC19 `[auto]` Unit: `check()` drops unknown tags, verifies quotes with ligatures,
   hyphenation, soft hyphens, curly quotes and spacing differences, corrects a wrong page,
   marks a missing quote unverified, merges duplicates, refuses quotes over 1,000 characters,
-  ignores `__proto__` and extra keys.
+  ignores `__proto__` and extra keys. Since ADR-0024 Amendment 1 (2026-12-02) it also:
+  removes U+200E, U+200F and U+061C like zero-width characters; refuses (as invalid) a quote
+  with U+202A–U+202E, U+2066–U+2069 or another control character; never verifies a quote
+  with fewer than 3 letter-or-digit characters (`too-short`; `n = 120` is verified);
+  does not verify a match that starts or ends inside a word (`heat` in "wheat" →
+  `not-found`), except next to Han, Hiragana, Katakana, Thai, Lao, Khmer or Myanmar
+  characters, where the boundary check is skipped; sets `checkState` (`found`,
+  `found-page-unchecked`, `not-found`, `too-short`, `not-checked`) with `verified` equal to
+  "`checkState` starts with `found`". "Accept all verified in this paper" skips verified
+  quotes shorter than 15 normalised characters, which can still be accepted one by one.
 - [ ] AC20 `[manual]` An unverified suggestion is labelled "Quote not found in paper" and its
   **Accept** button is disabled.
 - [ ] AC21 `[manual]` Accept / Reject / Undo decisions survive closing the tab and restarting
@@ -389,15 +398,34 @@ pass did not run `npm test`.)
 | Task | Blocked on |
 |---|---|
 | T1, T2 | The owner has not run RT-AI1, RT-AI2, RT-AI3 yet; the architect records the results and picks the CORS fallback (ADR-0021 §8) and text source (Q4) |
-| T6 (settings UI, wiring, uninstall hook) | RT-AI1 (can the workspace document call the providers, is `Services` a global there) and RT-AI2 (Login Manager + OS key store round trip, Keychain prompt); also Q20, Q24, Q25 |
+| T6 (settings UI, wiring, uninstall hook) | RT-AI1 (can the workspace document call the providers, is `Services` a global there) and RT-AI2 (Login Manager + OS key store round trip, Keychain prompt); also Q20, Q25 (Q24 decided 2026-12-02) |
 | T7 | T6 |
-| T11 (run controller) | RT-AI3 (text source and page breaks, Q4), RT-AI1 (where the network call runs); also Q21, Q22, Q23 |
+| T11 (run controller) | RT-AI3 (text source and page breaks, Q4), RT-AI1 (where the network call runs) (Q21, Q22, Q23 decided 2026-12-02) |
 | T12 (review queue UI, Show in PDF, hints editor) | T11; the `Zotero.Reader.open` `location` check (`docs/zotero-api-notes.md`) |
 | T13 (UI part: "AI" marker in the table, CSV checkbox, strings, CSS) | T12 (same files as T11 / T12: `workspace.js`, `workspace.xhtml`, `workspace.css`, `tabellify.ftl`) |
 | T14 | T13 |
 
-Questions found while building are Q20–Q25 below. Q21, Q22 and Q23 need ADR amendments, which
-only the owner can approve; the ADRs were not changed.
+Questions found while building are Q20–Q25 below. **Owner decisions 2026-12-02** (the
+recommended option each time, recorded as owner-approved amendments that keep the ADRs
+Accepted):
+- **Quote verification** (security hardening of `check()`): ADR-0024 Amendment 1 §A1.1:
+  at least 3 letters or digits, word-boundary match (skipped next to scripts written
+  without spaces), directional marks removed, bidi embeddings / overrides / isolates and
+  other control characters invalid; bulk accept skips verified quotes under 15 normalised
+  characters. AC19 updated.
+- **Q21** → ADR-0026 Amendment 1 and ADR-0021 Amendment 1 §A1.2: Anthropic paper requests
+  send `output_config.effort: "low"`; default output tokens per request 8,000 (hard maximum
+  8,000).
+- **Q22, Q23** → ADR-0024 Amendment 1 §A1.2: per-suggestion `checkState`; paper error
+  reason `bad-request`; `schemaVersion` stays 1.
+- **Q24** → ADR-0021 Amendment 1 §A1.1: Test-key bodies confirmed as built.
+
+**Code changes these decisions need** (developer; not yet reflected in the "Built" table
+above): `src/content/ai-suggestions-model.js` (verification rules, `checkState`, bulk-accept
+length rule), `src/content/ai-runs-model.js` (`ERROR_REASONS` with `bad-request`,
+`checkState` stored and validated), `src/content/ai-provider-model.js`
+(`buildPaperRequest()` effort field, `DEFAULT_LIMITS.outputTokensPerRequest` 8,000), and
+their unit tests. Still open: Q20 and Q25.
 
 ## Open questions
 Each has options and a recommendation. The ADRs repeat the ones they decide.
@@ -479,7 +507,11 @@ code it is about.
     verify later; (d) Claude first, OpenAI in a later release (Q2 option b).
     *Recommended: (a)*, before T14 at the latest; until then OpenAI stays usable with a typed
     model ID, and the unverified error codes fail on the safe side (stop the run).
-21. **Claude models think before answering, and thinking counts toward the output limit.**
+21. **Decided (owner, 2026-12-02): option (c)**, with `output_config.effort: "low"` on every
+    Anthropic paper request and the default output limit raised from 4,000 to 8,000 tokens
+    (hard maximum stays 8,000); OpenAI requests and the Test-key request unchanged. Recorded
+    in ADR-0026 Amendment 1 and ADR-0021 Amendment 1 §A1.2. Original question:
+    **Claude models think before answering, and thinking counts toward the output limit.**
     Anthropic's [Effort page](https://platform.claude.com/docs/en/build-with-claude/effort)
     (read 2026-12-02) says, for the three curated models: Claude Opus 5.5 "Adaptive thinking is
     always on and can't be turned off" (`thinking: {"type": "disabled"}` returns 400); Claude
@@ -507,7 +539,12 @@ code it is about.
     amendment** (§2 limits table; and a sentence allowing the `effort` field in the request
     body, which ADR-0021 §5–§6 do not list); the developer changes `buildPaperRequest()` and
     `DEFAULT_LIMITS` / `HARD_MAX_LIMITS` only after the owner approves it.
-22. **"Page not checked" cannot be stored.** In whole-text mode (the text source has no page
+22. **Decided (owner, 2026-12-02):** a per-suggestion field `checkState` (`found`,
+    `found-page-unchecked`, `not-found`, `too-short`, `not-checked`) in `ai-runs.json`
+    schema 1; `verified` stays and equals "`checkState` starts with `found`"; the review
+    queue label follows `checkState` ("p. N (not checked)" for `found-page-unchecked`).
+    Recorded in ADR-0024 Amendment 1 §A1.2(b). Original question:
+    **"Page not checked" cannot be stored.** In whole-text mode (the text source has no page
     breaks), `TabellifyAiSuggestions.check()` (`src/content/ai-suggestions-model.js`) returns
     each suggestion with `pageChecked: false`, so the review queue can show "p. N (not
     checked)" (spec "Text source and pages"). ADR-0024 §1's suggestion schema has no such
@@ -523,7 +560,11 @@ code it is about.
     for every run made with that source. *Recommended:* decide after RT-AI3; (c) if the
     source's behaviour is fixed, otherwise (b). No `ai-runs.json` exists yet on any computer,
     so (a) or (b) can still go into `schemaVersion` 1.
-23. **Paper error reason `bad-request` is not in ADR-0024.** `classifyHttpError()` in
+23. **Decided (owner, 2026-12-02): option (a).** `bad-request` ("The provider refused the
+    request, for example an unknown model ID") added to the paper error reasons, also used
+    for a malformed request that was never sent (the detail, e.g. `not-sent`, tells them
+    apart). Recorded in ADR-0024 Amendment 1 §A1.2(a). Original question:
+    **Paper error reason `bad-request` is not in ADR-0024.** `classifyHttpError()` in
     `src/content/ai-provider-model.js` returns `bad-request` for a 400 (other than Anthropic's
     spend-limit text), a 404, and any other status it does not know; `nextStep()` turns it
     into `{ action: "stop-run", reason: "bad-request" }` (the next paper would fail the same
@@ -537,7 +578,9 @@ code it is about.
     with a user message such as "The provider refused the request (for example an unknown
     model)"; (b) the controller stores it as `bad-output` (misleading: the model never
     answered); (c) store it as `network` (also misleading). *Recommended: (a).*
-24. **Test-key request bodies.** ADR-0021 §6 and ADR-0022 §6 say "one tiny request with no
+24. **Decided (owner, 2026-12-02): option (a)**, the bodies below confirmed as built; quoted
+    in ADR-0021 Amendment 1 §A1.1. Original question:
+    **Test-key request bodies.** ADR-0021 §6 and ADR-0022 §6 say "one tiny request with no
     paper data" but do not spell out the bodies. `buildTestKeyRequest()` in
     `src/content/ai-provider-model.js` sends (the key header is added by `ai-client.js`):
     - Anthropic: `POST https://api.anthropic.com/v1/messages`, headers
@@ -574,3 +617,11 @@ code it is about.
     document unloads; (iii) once per document, as ADR-0022 §1 allows. *Recommended: (a) and
     (ii)*: one decrypt (at most one prompt) per run, and the plain key lives only for the
     run. Final choice after RT-AI2 shows whether macOS prompts at all.
+    - **Also open (added 2026-12-02): saving a session-only key deletes the old saved
+      entry.** When the OS key store fails during **Save key** and the new key is kept for
+      the session only, the code today removes the provider's previously saved (encrypted)
+      Login Manager entry. Options: (x) keep the old saved entry and let the session key take
+      precedence while it lives (the old key comes back after the session ends);
+      (y) delete the old entry, as built (the user never silently falls back to a key they
+      meant to replace); (z) ask the user which to do. To decide after RT-AI2, together with
+      the options above.

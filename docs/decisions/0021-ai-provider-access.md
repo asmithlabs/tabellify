@@ -3,6 +3,9 @@
 - **Status:** Accepted (owner, 2026-11-18)
 - **Date:** 2026-11-18
 - **Deciders:** Antonio Smith (owner), Claude (architect, drafted)
+- **Amended:** Amendment 1 (2026-12-02, owner-approved): confirmed Test-key request bodies
+  (§6) and the Anthropic per-paper request fields, including `output_config.effort`. See the
+  section "Amendment 1" below.
 - **Related:** Feature 010 spec `docs/features/010-ai-fill.md`; ADR-0022 (API key storage),
   ADR-0023 (data sent and consent), ADR-0024 (suggestions and review queue), ADR-0025 (library
   writes), ADR-0026 (cost, rate limits, model choice, prompt injection); ADR-0003 (no bundler,
@@ -102,6 +105,46 @@ Zotero/Mozilla rows are in `docs/zotero-api-notes.md` ("Feature 010 rows").
 9. **Static guard.** A new static test fails if `fetch(`, `XMLHttpRequest` or `Zotero.HTTP.`
    appears in any `src/` file other than `content/ai-client.js`, and if `ai-client.js`
    contains an `https://` URL other than the two base URLs.
+
+## Amendment 1 (2026-12-02, owner-approved)
+
+The owner decided spec 010 questions Q24 (confirm the Test-key bodies as built) and Q21
+(Anthropic `effort`, ADR-0026 Amendment 1) on 2026-12-02, choosing the recommended option
+each time. The decision above stands; §5 and §6 now name the exact request contents.
+
+### A1.1 Test-key requests (§6): confirmed bodies
+These are the bodies built by `buildTestKeyRequest()` in
+`src/content/ai-provider-model.js` (read 2026-12-02). The key header is **not** part of
+them: `src/content/ai-client.js` adds it at send time (Anthropic `x-api-key: <key>`,
+OpenAI `Authorization: Bearer <key>`). `<chosen model>` is the model ID from the settings.
+
+- **Anthropic:** `POST https://api.anthropic.com/v1/messages`, headers
+  `content-type: application/json` and `anthropic-version: 2026-10-21`, body
+  ```json
+  {"model": "<chosen model>", "max_tokens": 16, "messages": [{"role": "user", "content": "Reply with OK"}]}
+  ```
+- **OpenAI:** `POST https://api.openai.com/v1/responses`, header
+  `content-type: application/json`, body
+  ```json
+  {"model": "<chosen model>", "input": "Reply with OK", "max_output_tokens": 16, "store": false}
+  ```
+
+Success is any 2xx answer; the answer text is not read (`classifyTestKey()`). The test
+therefore checks the key **and** the chosen model ID in one request, for a few input tokens
+and at most 16 output tokens. No `effort`, `temperature`, `top_p`, `top_k`, `thinking`,
+tools or user identifier is sent. Still **UNVERIFIED** (spec Q20, Q21): whether OpenAI
+accepts `max_output_tokens: 16`, and whether Anthropic answers 2xx when thinking uses the 16
+tokens; the 010a owner smoke test (T7) shows both.
+
+### A1.2 Anthropic per-paper request fields (§5)
+An Anthropic per-paper request body contains exactly these top-level fields: `model`,
+`max_tokens` (ADR-0026 §2, default 8,000 since ADR-0026 Amendment 1), `system` (the fixed
+instructions, ADR-0026 §5), `messages` (one user message with one text item per part: columns,
+title, pages), and `output_config` with exactly two keys, `format` (the JSON schema, as in
+§5) and `effort: "low"`
+([Effort](https://platform.claude.com/docs/en/build-with-claude/effort): "Set
+`output_config.effort` on the request"). Any other field is a reviewed change. The OpenAI
+per-paper body is unchanged by this amendment (its open details are spec Q20).
 
 ## Alternatives considered
 

@@ -3,6 +3,8 @@
 - **Status:** Accepted (owner, 2026-11-18)
 - **Date:** 2026-11-18
 - **Deciders:** Antonio Smith (owner), Claude (architect, drafted)
+- **Amended:** Amendment 1 (2026-12-02, owner-approved): quote verification rules (§3.3,
+  §4) and two `ai-runs.json` schema 1 additions (§1). See the section "Amendment 1" below.
 - **Related:** ADR-0012 (Accepted: Tabellify's JSON files, write pattern, validation, limits),
   ADR-0018 (Accepted: saved tables; the same store pattern), ADR-0016 (codebook schema 2; not
   changed here), ADR-0021 (providers), ADR-0023 (what is sent), ADR-0025 (library writes, a
@@ -157,6 +159,111 @@ the library.)
   library in 010c.
 - **010d (AI highlights):** ADR-0025 decides how Tabellify itself creates the annotation and
   fills `annotationKey`.
+
+## Amendment 1 (2026-12-02, owner-approved)
+
+The owner decided spec 010 questions Q21–Q24 on 2026-12-02, choosing the recommended option
+each time (Q22 and Q23 are recorded here; Q21 in ADR-0026, Q24 in ADR-0021). The decision
+above stands; these points change or add to it. `schemaVersion` stays **1**, because no
+`ai-runs.json` exists yet on any computer (nothing to migrate).
+
+### A1.1 When a quote counts as verified (changes §3.3 and §4)
+
+**Why.** A paper can contain text that tries to steer the model (prompt injection, ADR-0026
+§5). Without these rules, such text could make the model return very short "quotes" (one
+letter, a common word, part of a word) that are trivially found somewhere in the paper, so
+they would be marked verified and could then be accepted in bulk. At the same time, short
+real evidence such as a statistic (`n = 120`) must stay acceptable.
+
+**Normalisation additions (both sides, as in §3.3).**
+- The directional marks U+200E (left-to-right mark), U+200F (right-to-left mark) and U+061C
+  (Arabic letter mark) are **removed**, like the zero-width characters (U+200B–U+200D,
+  U+2060, U+FEFF) and the soft hyphen.
+- A quote that contains a bidirectional embedding, override or isolate (U+202A–U+202E,
+  U+2066–U+2069) or any other control character is **invalid**: it is not stored and is
+  counted with the other invalid entries. Tab, line feed and carriage return are whitespace,
+  not "other control characters"; they are folded to one space as before. (Teaching note:
+  these invisible characters can make the text shown on screen differ from the text
+  stored, so a quote containing them cannot be trusted as evidence.)
+
+**A suggestion is verified only if all three hold:**
+1. Its normalised quote is found in the normalised text that was sent for that paper (as
+   before: on the named page, or on another page with `pageIndex` corrected).
+2. The normalised quote contains **at least 3 letter-or-digit characters** (Unicode
+   `\p{L}` or `\p{N}`; spaces and punctuation do not count). `n = 120` has 4 and passes;
+   `p.` has 1 and does not.
+3. The match lies on **word boundaries**: at each end of the quote whose edge character is
+   a letter, digit or combining mark (`\p{L}`, `\p{N}`, `\p{M}`), the neighbouring character
+   of the sent text just outside the match must not be a letter, digit or mark. So `heat`
+   is not verified by the text "wheat", but `120` is verified by "n = 120." The check is
+   **skipped** at an end where that neighbouring character belongs to a script written
+   without spaces between words: Han, Hiragana, Katakana, Thai, Lao, Khmer or Myanmar. One
+   occurrence that passes is enough.
+
+A suggestion that fails rule 2 or 3, or is not found, is shown but cannot be accepted (as
+§3 says for unverified suggestions); its label follows `checkState` (A1.2).
+
+**Accepting (changes §4).**
+- A verified suggestion can always be accepted **one by one** with its own **Accept** button,
+  whatever its length.
+- **"Accept all verified in this paper" skips verified suggestions whose normalised quote
+  is shorter than 15 characters**; they stay `pending` and must be accepted one by one.
+
+### A1.2 `ai-runs.json` schema 1 additions (changes §1)
+
+**(a) New paper error reason `bad-request`.** The `error` reasons become `auth`,
+`rate-limit`, `spend-limit`, `network`, `bad-request`, `bad-output`, `cancelled`.
+`bad-request` means "The provider refused the request, for example an unknown model ID"
+(an HTTP 400 other than the spend-limit message, a 404, or another status Tabellify does not
+know; ADR-0026 §4). It **stops the run**, because the next paper would fail the same way.
+The same reason is used when a request was **never sent** because Tabellify found it
+malformed before sending; the paper's `detail` (for example `not-sent`) tells the two cases
+apart.
+
+**(b) New per-suggestion field `checkState`.** One of:
+
+| `checkState` | Meaning | `verified` | Review queue shows (wording final in `tabellify.ftl`) |
+|---|---|---|---|
+| `found` | Quote found; the text had page breaks, so the page was checked (and corrected if needed) | `true` | "p. N" |
+| `found-page-unchecked` | Quote found; the text had no page breaks, so the page is the model's | `true` | "p. N (not checked)" |
+| `not-found` | Quote not found in the sent text, or found only inside other words (A1.1 rule 3) | `false` | "Quote not found in paper" |
+| `too-short` | Fewer than 3 letters or digits (A1.1 rule 2) | `false` | a "too short to check" label |
+| `not-checked` | Verification stopped by the search work / text size limit before this quote was decided | `false` | a "not checked" label |
+
+- `verified` **stays** in the file and must equal "`checkState` starts with `found`". The
+  strict validation (§1, ADR-0012) refuses a suggestion where the two disagree, or where
+  `checkState` is missing or not one of the five values.
+- The review queue's label follows `checkState`, never `verified` alone.
+- This answers spec Q22 per suggestion (spec option a, extended), so "page not checked"
+  survives saving and restarting.
+
+Example suggestion with the new field:
+```json
+{
+  "id": "s7",
+  "tag": "Heat index",
+  "quote": "Heat index was computed from daily maximum temperature and relative humidity.",
+  "pageIndex": 3,
+  "checkState": "found",
+  "verified": true,
+  "decision": "accepted",
+  "decidedAt": "2026-12-01T10:20:00.000Z",
+  "annotationKey": null
+}
+```
+
+### A1.3 Consequences of this amendment
+- **Easier:** trivial or mid-word "quotes" can no longer be verified, nor bulk-accepted;
+  stored runs keep why a quote is unverified and whether its page was checked.
+- **Harder:** the checker needs Unicode property tests (`\p{L}`, `\p{N}`, `\p{M}`,
+  `\p{Script=…}` in JavaScript regular expressions with the `u` flag) and unit tests for
+  each rule, including a Japanese or Thai fixture for the skipped boundary check.
+- **Riskier:** a real quote that starts or ends in the middle of a word (the model cut a
+  word) now shows "Quote not found in paper"; the user can still highlight it by hand
+  (010c).
+- **Follow-up:** spec 010 AC19 (updated wording); developer changes
+  `src/content/ai-suggestions-model.js` and `src/content/ai-runs-model.js`
+  (`ERROR_REASONS`, `checkState` validation); security-auditor re-checks the checker.
 
 ## Alternatives considered
 
