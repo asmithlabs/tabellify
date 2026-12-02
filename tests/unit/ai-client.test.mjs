@@ -187,7 +187,7 @@ test("T5: the only base URLs are the two provider hosts", () => {
     anthropic: "https://api.anthropic.com/",
     openai: "https://api.openai.com/",
   });
-  assert.equal(C.MAX_RESPONSE_BYTES, 1024 * 1024);
+  assert.equal(C.MAX_RESPONSE_BYTES, 1000000);
   assert.equal(C.TIMEOUT_MS, 120000);
 });
 
@@ -375,8 +375,8 @@ test("T5: a body that fails while reading is a network error", async () => {
 // ---------------------------------------------------------------- 1 MB cap
 
 test("T5: a body of exactly 1 MB is read; one byte more aborts with too-large", async () => {
-  const MB = 1024 * 1024;
-  const chunk = new Uint8Array(256 * 1024).fill(0x61); // "a"
+  const MB = C.MAX_RESPONSE_BYTES;
+  const chunk = new Uint8Array(MB / 4).fill(0x61); // "a"
   {
     const fetch = fakeFetch({ respond: () => ({ status: 200, headers: headersOf({}), body: bodyOf([chunk, chunk, chunk, chunk]) }) });
     const { client } = setup({ fetch });
@@ -423,7 +423,7 @@ test("T5: a declared content-length over 1 MB is refused without reading", async
       signal = init.signal;
       return {
         status: 200,
-        headers: headersOf({ "content-length": String(1024 * 1024 + 1) }),
+        headers: headersOf({ "content-length": String(C.MAX_RESPONSE_BYTES + 1) }),
         body: { getReader() { read = true; return bodyOf([]).getReader(); } },
       };
     },

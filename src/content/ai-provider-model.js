@@ -248,6 +248,30 @@ var TabellifyAiProvider = (() => {
   }
 
   const isPlainObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+  /**
+   * UTF-8 length of a string in bytes (what arrived over the network), counting stops a
+   * little after `stopAfter`. The client already stops reading at 1,000,000 bytes, so a body
+   * from it always passes; this keeps the model's own cap in the same unit (bytes, not
+   * UTF-16 characters) for any other caller. Lone surrogates count 3 bytes (U+FFFD).
+   * @param {string} s
+   * @param {number} stopAfter
+   */
+  function utf8Bytes(s, stopAfter) {
+    let bytes = 0;
+    for (let i = 0; i < s.length && bytes <= stopAfter; i++) {
+      const c = s.charCodeAt(i);
+      if (c < 0x80) bytes += 1;
+      else if (c < 0x800) bytes += 2;
+      else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length && (s.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+        bytes += 4;
+        i++;
+      } else bytes += 3;
+    }
+    return bytes;
+  }
+  /** True when `text` is over the response cap (1,000,000 UTF-8 bytes, ADR-0026 §2). */
+  const overResponseCap = (text) => utf8Bytes(text, HARD_MAX_LIMITS.responseBytes) > HARD_MAX_LIMITS.responseBytes;
+
   /** A token count from a response: a non-negative integer, or 0. */
   const tokenCount = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
 
@@ -436,14 +460,14 @@ var TabellifyAiProvider = (() => {
   /**
    * Read a successful (2xx) paper response body.
    * @param {"anthropic" | "openai"} provider
-   * @param {string} bodyText the raw body (the client stops reading at 1 MB)
+   * @param {string} bodyText the raw body (the client stops reading at 1,000,000 bytes)
    * @returns {ParseResult}
    */
   function parseResponse(provider, bodyText) {
     assertProvider(provider);
     const zero = { inputTokens: 0, outputTokens: 0 };
     if (typeof bodyText !== "string") return { ok: false, code: "bad-output", usage: zero };
-    if (bodyText.length > HARD_MAX_LIMITS.responseBytes) return { ok: false, code: "too-large", usage: zero };
+    if (overResponseCap(bodyText)) return { ok: false, code: "too-large", usage: zero };
     let json;
     try {
       json = JSON.parse(bodyText);
@@ -516,7 +540,7 @@ var TabellifyAiProvider = (() => {
 
   /** The error part of a provider's JSON error body, or {} (bodies may be HTML or empty). */
   function errorBody(bodyText) {
-    if (typeof bodyText !== "string" || bodyText.length > HARD_MAX_LIMITS.responseBytes) return {};
+    if (typeof bodyText !== "string" || overResponseCap(bodyText)) return {};
     try {
       const json = JSON.parse(bodyText);
       return isPlainObject(json) && isPlainObject(json.error) ? json.error : {};

@@ -345,6 +345,10 @@ test("Anthropic malformed: not JSON, wrong shapes, unknown stop reason", () => {
   assert.equal(bad(anthropicBody({ stop_reason: undefined })), "bad-output");
   assert.equal(bad(undefined), "bad-output");
   assert.equal(bad("x".repeat(1000001)), "too-large");
+  // Measured in UTF-8 bytes, as it arrived: 600,000 "é" are 1,200,000 bytes (but 600,000 characters).
+  assert.equal(bad("é".repeat(600000)), "too-large");
+  assert.equal(bad("😀".repeat(250001)), "too-large"); // 4 bytes each, 2 UTF-16 units
+  assert.equal(bad(" ".repeat(1000000)), "bad-output", "exactly 1,000,000 bytes is read (then not JSON)");
   // Missing usage is reported as zero, not as an error.
   assert.deepEqual(plain(M.parseResponse("anthropic", anthropicBody({ usage: "lots" })).usage), { inputTokens: 0, outputTokens: 0 });
   assert.deepEqual(plain(M.parseResponse("anthropic", anthropicBody({ usage: { input_tokens: -5, output_tokens: 1.5 } })).usage), { inputTokens: 0, outputTokens: 0 });

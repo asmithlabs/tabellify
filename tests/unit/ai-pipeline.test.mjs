@@ -868,14 +868,23 @@ test("AC24 chain: a body over the client's cap -> too-large -> bad-output, stora
   assert.equal(saved.ok, true, saved.error);
 });
 
-test("chain: a body the client reads but the provider model finds over 1,000,000 characters is still refused", async () => {
-  // Client cap 1,048,576 bytes; provider/suggestions cap 1,000,000 (see report): both refuse.
-  const body = anthropicBody({ suggestions: [{ tag: "Heat index", quote: "q", page: 1 }] }).replace('"msg_1"', `"${"m".repeat(1_000_100)}"`);
-  assert.ok(body.length > 1_000_000 && body.length < Client.MAX_RESPONSE_BYTES);
-  const { result, cls, step } = await failOnce(() => ({ status: 200, body }));
+test("contract: one response cap, 1,000,000 bytes, in the client, the provider model and the suggestions model", () => {
+  assert.equal(Client.MAX_RESPONSE_BYTES, 1000000);
+  assert.equal(P.HARD_MAX_LIMITS.responseBytes, Client.MAX_RESPONSE_BYTES);
+  assert.equal(P.DEFAULT_LIMITS.responseBytes, Client.MAX_RESPONSE_BYTES);
+  assert.equal(S.LIMITS.responseBytes, Client.MAX_RESPONSE_BYTES);
+});
+
+test("chain: the largest body the client returns (multi-byte text) is not refused as too large by the provider model", async () => {
+  // 1,000,000 bytes on the wire, of which most are 2-byte characters ("é").
+  const base = anthropicBody({ suggestions: [] });
+  const pad = Math.floor((1_000_000 - Buffer.byteLength(base)) / 2);
+  const body = base.replace('"msg_1"', `"${"é".repeat(pad)}"`);
+  const bytes = Buffer.byteLength(body);
+  assert.ok(bytes <= Client.MAX_RESPONSE_BYTES && bytes > 999_000, String(bytes));
+  const { result, cls } = await failOnce(() => ({ status: 200, body }));
   assert.equal(result.ok, true);
-  assert.equal(cls.code, "too-large");
-  assert.equal(step.reason, "bad-output");
+  assert.equal(cls.code, "ok");
 });
 
 test("AC17 chain: Cancel during a request -> stop-run 'cancelled', storable; run finished as cancelled", async () => {

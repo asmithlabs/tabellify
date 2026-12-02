@@ -8,7 +8,7 @@
  * What it does: the pure provider model (ai-provider-model.js) builds a request descriptor
  * { url, method, headers, body } WITHOUT the API key. send() checks that the URL starts
  * with the chosen provider's base URL, adds the key header at the last moment, sends the
- * request, and reads the answer with a 1 MB cap (ADR-0026 §2) and a 120-second timeout
+ * request, and reads the answer with a 1,000,000-byte cap (ADR-0026 §2) and a 120-second timeout
  * (ADR-0026 §4). The result is plain data: { ok: true, status, headers, bodyText } or
  * { ok: false, error: "<code>" }. send() never throws and never rejects.
  *
@@ -52,8 +52,13 @@ var TabellifyAiClient = {
     openai: "https://api.openai.com/",
   }),
 
-  /** Largest answer body read, in bytes (ADR-0026 §2). One more byte aborts the request. */
-  MAX_RESPONSE_BYTES: 1024 * 1024,
+  /**
+   * Largest answer body read, in bytes (ADR-0026 §2: 1 MB = 1,000,000 bytes). One more byte
+   * aborts the request. The same number as TabellifyAiProvider.HARD_MAX_LIMITS.responseBytes
+   * and TabellifyAiSuggestions.LIMITS.responseBytes (tests/unit/ai-pipeline.test.mjs checks),
+   * so a body this client returns is never too large for the models that read it.
+   */
+  MAX_RESPONSE_BYTES: 1000000,
 
   /** Default time limit per request, in milliseconds (ADR-0026 §4). */
   TIMEOUT_MS: 120 * 1000,
