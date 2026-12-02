@@ -100,14 +100,14 @@ var TabellifyAiSuggestions = {
    * remaining suggestions are kept unverified and counted as `notChecked`. A normal paper
    * uses a small part of it.
    */
-  LIMITS: {
+  LIMITS: Object.freeze({
     quoteChars: 1000,
     suggestionsPerPaper: 200,
     responseBytes: 1000000,
     quoteMinChars: 15,
     textChars: 1200000,
     searchWork: 300000000,
-  },
+  }),
 
   /**
    * Work units charged for one near match: the quote's start was found but the whole quote
@@ -144,7 +144,7 @@ var TabellifyAiSuggestions = {
   ERR_BAD_TIME: "bad-time",
   ERR_BAD_SUGGESTION: "bad-suggestion",
 
-  DECISIONS: ["pending", "accepted", "rejected"],
+  DECISIONS: Object.freeze(["pending", "accepted", "rejected"]),
 
   // ---------------------------------------------------------------------------------------
   // Normaliser
@@ -203,7 +203,7 @@ var TabellifyAiSuggestions = {
   FORBIDDEN_CHARS_RE: /(?![\t\n\r])[\p{Cc}\p{Cf}]/u,
 
   /** Ligature characters and their letters (ADR-0024 §3.3). */
-  LIGATURES: { "\uFB00": "ff", "\uFB01": "fi", "\uFB02": "fl", "\uFB03": "ffi", "\uFB04": "ffl" },
+  LIGATURES: Object.freeze({ "\uFB00": "ff", "\uFB01": "fi", "\uFB02": "fl", "\uFB03": "ffi", "\uFB04": "ffl" }),
 
   // ---------------------------------------------------------------------------------------
   // contextFor(): the same paper input the request was built from -> check()'s context
@@ -655,3 +655,9 @@ var TabellifyAiSuggestions = {
     return !!s && typeof s === "object" && !Array.isArray(s) && this.DECISIONS.includes(s.decision);
   },
 };
+
+// Frozen (shallow, plus the nested constant objects above): no other script can change these
+// rules or constants at runtime, by mistake or on purpose. Methods still work, since they
+// only read `this`. (RegExp constants are not frozen: a regular expression keeps its search
+// position in `lastIndex`, which must stay writable.)
+Object.freeze(TabellifyAiSuggestions);

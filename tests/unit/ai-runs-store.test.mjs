@@ -226,17 +226,20 @@ test("AC26: invalid data to save → error, nothing written (no key or paper tex
 });
 
 test("AC26: data above the file size limit → error naming the limit, nothing written", async () => {
-  const saved = Model.LIMITS.fileChars;
-  try {
-    Model.LIMITS.fileChars = 100;
-    const fs = fakeFs();
-    const r = await Store.saveData(fs, DIR, body(sample()), 0);
-    assert.equal(r.status, "error");
-    assert.equal(r.limit, "limit-file");
-    assert.deepEqual(fs.writes(), []);
-  } finally {
-    Model.LIMITS.fileChars = saved;
+  // LIMITS is frozen: load a second copy of both scripts with a lower limit in the source.
+  const small = vm.createContext({});
+  for (const name of ["ai-runs-model.js", "ai-runs-store.js"]) {
+    const file = join(contentDir, name);
+    let code = readFileSync(file, "utf8");
+    if (name === "ai-runs-model.js") code = code.replace("fileChars: 20000000,", "fileChars: 100,");
+    vm.runInContext(code, small, { filename: file });
   }
+  assert.equal(small.TabellifyAiRuns.LIMITS.fileChars, 100);
+  const fs = fakeFs();
+  const r = await small.TabellifyAiRunsStore.saveData(fs, DIR, body(sample()), 0);
+  assert.equal(r.status, "error");
+  assert.equal(r.limit, "limit-file");
+  assert.deepEqual(fs.writes(), []);
 });
 
 test("AC26: a failed write → error; the file on disk is unchanged", async () => {

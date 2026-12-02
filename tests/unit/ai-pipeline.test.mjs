@@ -293,6 +293,22 @@ async function runOnePaper(provider, replyBody, { data, runId } = startedRun(pro
 // Constants that two modules both define must agree
 // ---------------------------------------------------------------------------------------------
 
+test("every AI global and its nested constants are frozen", () => {
+  const isDeepFrozen = (v, path) => {
+    if (v === null || typeof v !== "object" || Object.prototype.toString.call(v) === "[object RegExp]") return;
+    assert.ok(Object.isFrozen(v), `${path} is not frozen`);
+    for (const [k, child] of Object.entries(v)) isDeepFrozen(child, `${path}.${k}`);
+  };
+  const globals = { TabellifyAiProvider: P, TabellifyAiClient: Client, TabellifyAiSuggestions: S,
+    TabellifyAiRuns: Runs, TabellifyAiRunsStore: Store };
+  for (const [name, g] of Object.entries(globals)) isDeepFrozen(g, name);
+  assert.throws(() => { S.LIMITS.quoteMinChars = 1; }, { name: "TypeError" });
+  assert.throws(() => { Client.MAX_RESPONSE_BYTES = 1e12; }, { name: "TypeError" });
+  assert.throws(() => { Client.isAllowedUrl = () => true; }, { name: "TypeError" });
+  // Methods still work on the frozen objects (they only read `this`).
+  assert.equal(S.normalizeQuote("a  b"), "a b");
+});
+
 test("contract: providers are the same in the provider model, the client and the runs model", () => {
   assert.deepEqual(plain(P.PROVIDERS), plain(Runs.PROVIDERS));
   assert.deepEqual(Object.keys(Client.BASE_URLS).sort(), [...P.PROVIDERS].sort());

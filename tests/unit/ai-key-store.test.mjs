@@ -108,6 +108,13 @@ function assertNoKey(result, key) {
   assert.ok(!JSON.stringify(result ?? null).includes(key), `result contains the key: ${JSON.stringify(result)}`);
 }
 
+test("the global and its constants are frozen", () => {
+  assert.ok(Object.isFrozen(S));
+  for (const k of ["PROVIDERS", "MODES", "ERRORS"]) assert.ok(Object.isFrozen(S[k]), k);
+  assert.throws(() => { S.ORIGIN = "https://evil.example"; }, { name: "TypeError" });
+  assert.throws(() => { S.cleanKey = (k) => ({ ok: true, key: k }); }, { name: "TypeError" });
+});
+
 test("constants: origin, realm and username as ADR-0022 §1 names them", () => {
   assert.equal(S.ORIGIN, "chrome://tabellify");
   assert.equal(S.realm("anthropic"), "Tabellify AI: anthropic");

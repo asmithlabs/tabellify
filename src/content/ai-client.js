@@ -367,6 +367,12 @@ var TabellifyAiClient = {
   },
 };
 
+// Frozen (shallow, plus the nested constant objects above): no other script can change these
+// rules or constants at runtime, by mistake or on purpose. Methods still work, since they
+// only read `this`. (RegExp constants are not frozen: a regular expression keeps its search
+// position in `lastIndex`, which must stay writable.)
+Object.freeze(TabellifyAiClient);
+
 /**
  * @typedef {{ ok: true, status: number, headers: Record<string, string>, bodyText: string }
  *   | { ok: false, error: string }} AiResult

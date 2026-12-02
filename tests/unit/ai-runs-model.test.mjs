@@ -436,19 +436,32 @@ test("setHint / hintsFor: trimmed, empty removes, limits refused (not cut), orde
 test("every edit refuses a result over the file size limit", () => {
   // A file near the limit: 50 runs of 100 papers with long quotes would be ~10 MB; use a
   // lower limit through checkFileSize's parameter instead (the edits use LIMITS.fileChars).
-  const saved = M.LIMITS.fileChars;
-  try {
-    M.LIMITS.fileChars = 300;
-    const r = M.addRun(M.emptyData(), RUN, NOW);
-    assert.equal(r.ok, true);
-    const big = M.savePaper(r.data, "r1", {
-      itemKey: "EFGH6789", attachmentKey: null, status: "done",
-      suggestions: [{ tag: "A", quote: "x".repeat(200), pageIndex: 0, verified: true }],
-    });
-    assert.deepEqual(plain(big), { ok: false, error: "limit-file", limit: "fileChars" });
-  } finally {
-    M.LIMITS.fileChars = saved;
+  // LIMITS is frozen, so the lower limit comes from a second copy of the model, loaded into
+  // its own sandbox from the source with the number changed.
+  const small = vm.createContext({});
+  const lowered = readFileSync(modelFile, "utf8").replace("fileChars: 20000000,", "fileChars: 300,");
+  assert.notEqual(lowered, readFileSync(modelFile, "utf8"), "fileChars literal not found");
+  vm.runInContext(lowered, small, { filename: modelFile });
+  const Small = small.TabellifyAiRuns;
+  assert.equal(Small.LIMITS.fileChars, 300);
+  const r = Small.addRun(Small.emptyData(), RUN, NOW);
+  assert.equal(r.ok, true);
+  const big = Small.savePaper(r.data, "r1", {
+    itemKey: "EFGH6789", attachmentKey: null, status: "done",
+    suggestions: [{ tag: "A", quote: "x".repeat(200), pageIndex: 0, verified: true }],
+  });
+  assert.deepEqual(plain(big), { ok: false, error: "limit-file", limit: "fileChars" });
+});
+
+test("the global and its constant lists and limits are frozen", () => {
+  assert.ok(Object.isFrozen(M));
+  for (const k of ["LIMITS", "PROVIDERS", "RUN_STATUSES", "SKIP_REASONS", "ERROR_REASONS", "DECISIONS"]) {
+    assert.ok(Object.isFrozen(M[k]), k);
   }
+  // { name } rather than the class: push() throws the sandbox's own TypeError.
+  assert.throws(() => { M.LIMITS.papers = 1e9; }, { name: "TypeError" });
+  assert.throws(() => { M.ERROR_REASONS.push("anything"); }, { name: "TypeError" });
+  assert.throws(() => { M.setDecision = () => ({ ok: true }); }, { name: "TypeError" });
 });
 
 test("the model file uses no Zotero, DOM, file, network or clock globals", () => {

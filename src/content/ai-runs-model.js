@@ -52,7 +52,7 @@ var TabellifyAiRuns = {
    * `tags` (columns per run) is not in ADR-0024 §2: it is the codebook's own tag limit
    * (TabellifyCodebook.LIMITS.tags, ADR-0012 amendment), so every codebook can be run.
    */
-  LIMITS: {
+  LIMITS: Object.freeze({
     runs: 50,
     papers: 100,
     suggestions: 200,
@@ -61,7 +61,7 @@ var TabellifyAiRuns = {
     hints: 300,
     tags: 10000,
     fileChars: 20000000,
-  },
+  }),
 
   /** Refusal codes (plain identifiers; the workspace turns them into Fluent strings). */
   ERR_LIMIT_RUNS: "limit-runs",
@@ -99,17 +99,17 @@ var TabellifyAiRuns = {
   MODEL_PATTERN: /^[A-Za-z0-9._:-]{1,100}$/,
 
   /** The providers of ADR-0021 §1. */
-  PROVIDERS: ["anthropic", "openai"],
+  PROVIDERS: Object.freeze(["anthropic", "openai"]),
 
   /** Run status (ADR-0024 §1). */
-  RUN_STATUSES: ["complete", "partial", "cancelled", "failed"],
+  RUN_STATUSES: Object.freeze(["complete", "partial", "cancelled", "failed"]),
 
   /** Paper status, and the reasons each status allows (ADR-0024 §1). "done" has none. */
-  SKIP_REASONS: ["no-pdf", "no-text", "too-many-pages", "too-large"],
-  ERROR_REASONS: ["auth", "rate-limit", "spend-limit", "network", "bad-output", "cancelled"],
+  SKIP_REASONS: Object.freeze(["no-pdf", "no-text", "too-many-pages", "too-large"]),
+  ERROR_REASONS: Object.freeze(["auth", "rate-limit", "spend-limit", "network", "bad-output", "cancelled"]),
 
   /** Decisions on a suggestion (ADR-0024 §1). */
-  DECISIONS: ["pending", "accepted", "rejected"],
+  DECISIONS: Object.freeze(["pending", "accepted", "rejected"]),
 
   /**
    * The shape Date.prototype.toISOString() writes: "2026-12-01T10:02:00.000Z" (UTC).
@@ -689,6 +689,12 @@ var TabellifyAiRuns = {
     return Object.fromEntries(tags.filter((t) => Object.hasOwn(data.hints, t)).map((t) => [t, data.hints[t]]));
   },
 };
+
+// Frozen (shallow, plus the nested constant objects above): no other script can change these
+// rules or constants at runtime, by mistake or on purpose. Methods still work, since they
+// only read `this`. (RegExp constants are not frozen: a regular expression keeps its search
+// position in `lastIndex`, which must stay writable.)
+Object.freeze(TabellifyAiRuns);
 
 /**
  * @typedef {{
