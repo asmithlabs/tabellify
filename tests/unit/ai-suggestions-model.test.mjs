@@ -1,0 +1,557 @@
+// Feature 010b AC19 (ADR-0024 §3–§4): unit tests for the pure AI suggestions model
+// (src/content/ai-suggestions-model.js): the quote normaliser, check() and the review
+// state (accept / reject / undo, bulk actions).
+//
+// The model is a classic browser script (no import/export). Node runs it in an empty
+// node:vm sandbox. The sandbox has no Zotero, window, document, IOUtils, fetch or clock
+// wrapper, so loading it proves the model needs none of them.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
+
+const file = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "content", "ai-suggestions-model.js");
+const source = readFileSync(file, "utf8");
+const sandbox = vm.createContext({});
+vm.runInContext(source, sandbox, { filename: file });
+const A = sandbox.TabellifyAiSuggestions;
+
+// Objects made inside the sandbox have other prototypes; compare as plain JSON values.
+const plain = (v) => JSON.parse(JSON.stringify(v));
+const NOW = "2026-12-01T10:20:00.000Z";
+const LATER = "2026-12-01T10:25:00.000Z";
+const TAGS = ["Heat index", "Temperature", "Hospitalization"];
+
+/** Deep-freeze test inputs: any attempt by the model to change them throws (strict mode). */
+function frozen(value) {
+  if (value && typeof value === "object") {
+    for (const v of Object.values(value)) frozen(v);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+/** Run check() on an answer, given as JSON text (as it comes from the network). */
+function run(suggestions, text, extra = {}) {
+  return A.check(JSON.stringify({ suggestions }), frozen({ tags: TAGS, text, ...extra }));
+}
+
+// ---------------------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------------------
+
+// Page 1: title and abstract, with ligatures (U+FB01 "fi", U+FB00 "ff", U+FB03 "ffi",
+// U+FB02 "fl", U+FB04 "ffl"), curly quotes, a no-break space and an en dash.
+const PAGE_1 = [
+  "Heat and health: a retrospective study",
+  "Abstract",
+  "We found signi\uFB01cant e\uFB00ects of heat on hospital admissions in\u00A0the",
+  "summer months (1990\u20132010). The e\uFB03ciency of \u201Cearly warning\u201D",
+  "systems was low; the \uFB02ow of patients did not ba\uFB04e the staff\u2019s routines.",
+].join("\n");
+
+// Page 2: two-column text as PDF extraction gives it: the whole left column (with
+// end-of-line hyphenation and a soft hyphen), then the whole right column.
+const PAGE_2 = [
+  // left column
+  "2. Methods",
+  "The heat in-",
+  "dex was computed from daily max-",
+  "imum temperature and   relative",
+  "humid\u00ADity at the nearest sta-",
+  "tion.",
+  // right column
+  "3. Results",
+  "Hospital admis-",
+  "sions rose by 4.2 % on days",
+  "above the 95th percentile of",
+  "temperature.",
+].join("\n");
+
+// Page 3: the heat index sentence again (so a quote is on two pages), and a hyphenated
+// compound split at a line end.
+const PAGE_3 = [
+  "4. Discussion",
+  "As before, the heat index was computed from daily maximum temperature and relative",
+  "humidity at the nearest station. Heat-",
+  "related hospitalization was common.",
+].join("\n");
+
+const PAGES = [PAGE_1, PAGE_2, PAGE_3];
+
+// ---------------------------------------------------------------------------------------
+// The normaliser
+// ---------------------------------------------------------------------------------------
+
+test("AC19: normalizeQuote expands the ligatures fi fl ff ffi ffl", () => {
+  assert.equal(A.normalizeQuote("signi\uFB01cant \uFB02ow e\uFB00ect e\uFB03cient ba\uFB04e"), "significant flow effect efficient baffle");
+  assert.equal(plain(A.LIGATURES)["\uFB01"], "fi");
+});
+
+test("AC19: normalizeQuote removes soft hyphens, zero-width characters and end-of-line hyphenation", () => {
+  assert.equal(A.normalizeQuote("humid\u00ADity"), "humidity");
+  assert.equal(A.normalizeQuote("zero\u200Bwidth\uFEFF"), "zerowidth");
+  assert.equal(A.normalizeQuote("hospital-\nization"), "hospitalization");
+  assert.equal(A.normalizeQuote("hospital-\r\n  ization"), "hospitalization");
+  // The model often turns the line break into a space, or drops it.
+  assert.equal(A.normalizeQuote("hospital- ization"), "hospitalization");
+  assert.equal(A.normalizeQuote("hospital-ization"), "hospitalization");
+  // A hyphen next to a digit is kept.
+  assert.equal(A.normalizeQuote("COVID-19 in 1990-2000"), "COVID-19 in 1990-2000");
+});
+
+test("AC19: normalizeQuote folds curly quotes, apostrophes and dashes", () => {
+  assert.equal(A.normalizeQuote("\u201Cearly\u201D \u2018warning\u2019 staff\u2019s \u201Ebad\u201F"), "\"early\" 'warning' staff's \"bad\"");
+  assert.equal(A.normalizeQuote("1990\u20132010 \u2014 x \u2212 1 \u2010 2"), "1990-2010 - x - 1 - 2");
+});
+
+test("AC19: normalizeQuote collapses white space (spaces, tabs, line and page breaks, no-break spaces) and trims", () => {
+  assert.equal(A.normalizeQuote("  a \t b\n\nc\fd\u00A0e  "), "a b c d e");
+});
+
+test("AC19: normalizeQuote applies NFKC and keeps case", () => {
+  // Full-width letters and a composed/decomposed "e acute" compare equal after NFKC.
+  assert.equal(A.normalizeQuote("\uFF28eat"), "Heat");
+  assert.equal(A.normalizeQuote("cafe\u0301"), A.normalizeQuote("caf\u00E9"));
+  // ADR-0024 lists no case folding.
+  assert.notEqual(A.normalizeQuote("Heat"), A.normalizeQuote("heat"));
+});
+
+test("normalizeQuote returns an empty string for non-strings", () => {
+  for (const v of [null, undefined, 3, {}, []]) assert.equal(A.normalizeQuote(v), "");
+});
+
+// ---------------------------------------------------------------------------------------
+// check(): verification and pages
+// ---------------------------------------------------------------------------------------
+
+test("AC19: check verifies quotes with ligatures, curly quotes and spacing differences (named page right)", () => {
+  const r = run([
+    { tag: "Temperature", quote: "We found significant effects of heat on hospital admissions in the summer months (1990-2010).", page: 1 },
+    { tag: "Hospitalization", quote: "The efficiency of \"early warning\" systems was low; the flow of patients did not baffle the staff's routines.", page: 1 },
+  ], PAGES);
+  assert.equal(r.ok, true);
+  assert.deepEqual(plain(r.suggestions.map((s) => [s.verified, s.pageIndex, s.pageChecked])), [[true, 0, true], [true, 0, true]]);
+  assert.equal(r.counts.unverified, 0);
+  assert.equal(r.counts.pageCorrected, 0);
+});
+
+test("AC19: check verifies a quote across hyphenated line breaks and a soft hyphen in two-column text", () => {
+  const r = run([{ tag: "Heat index", quote: "The heat index was computed from daily maximum temperature and relative humidity at the nearest station.", page: 2 }], PAGES);
+  assert.equal(r.ok, true);
+  assert.equal(r.suggestions[0].verified, true);
+  assert.equal(r.suggestions[0].pageIndex, 1);
+  // A quote from the right column verifies too.
+  const right = run([{ tag: "Hospitalization", quote: "Hospital admissions rose by 4.2 % on days above the 95th percentile of temperature.", page: 2 }], PAGES);
+  assert.equal(right.suggestions[0].verified, true);
+});
+
+test("AC19: two-column text: a sentence glued from the left and right columns is not verified", () => {
+  // A model "quote" that mixes lines from both columns side by side is not real text.
+  const r = run([{ tag: "Heat index", quote: "The heat index sions rose by 4.2 % on days", page: 2 }], PAGES);
+  assert.equal(r.suggestions[0].verified, false);
+});
+
+test("AC19: check verifies a quote with a compound split at a line end, written with or without the hyphen", () => {
+  for (const quote of ["Heat-related hospitalization was common.", "Heat\u2010related hospitalization was common.", "Heatrelated hospitalization was common."]) {
+    const r = run([{ tag: "Hospitalization", quote, page: 3 }], PAGES);
+    assert.equal(r.suggestions[0].verified, true, quote);
+  }
+});
+
+test("AC19: check corrects a wrong page when the quote is found on another page", () => {
+  const r = run([{ tag: "Hospitalization", quote: "Hospital admissions rose by 4.2 %", page: 3 }], PAGES);
+  assert.equal(r.suggestions[0].verified, true);
+  assert.equal(r.suggestions[0].pageIndex, 1);
+  assert.equal(r.counts.pageCorrected, 1);
+});
+
+test("check: a quote on the named page stays there even if it is on other pages too", () => {
+  const r = run([{ tag: "Heat index", quote: "the heat index was computed from daily maximum temperature", page: 3 }], PAGES);
+  assert.equal(r.suggestions[0].pageIndex, 2);
+  assert.equal(r.counts.pageCorrected, 0);
+});
+
+test("check: a quote on several other pages goes to the nearest one; without a valid page, to the first", () => {
+  const pages = ["alpha beta", "x", "x", "x", "alpha beta", "x", "x"];
+  const ask = (page) => A.check(JSON.stringify({ suggestions: [{ tag: "Temperature", quote: "alpha beta", page }] }), { tags: TAGS, text: pages });
+  assert.equal(ask(6).suggestions[0].pageIndex, 4);
+  assert.equal(ask(3).suggestions[0].pageIndex, 0, "a tie goes to the earlier page");
+  const none = ask(undefined);
+  assert.equal(none.suggestions[0].pageIndex, 0);
+  assert.equal(none.counts.pageCorrected, 0, "no named page: nothing was corrected");
+});
+
+test("AC19: check marks a missing quote unverified and keeps the model's valid page", () => {
+  const r = run([
+    { tag: "Heat index", quote: "Heat index was 42 degrees on every day of the study.", page: 2 },
+    { tag: "Temperature", quote: "Invented sentence.", page: 99 },
+  ], PAGES);
+  assert.equal(r.ok, true);
+  assert.deepEqual(plain(r.suggestions.map((s) => [s.verified, s.pageIndex, s.decision])), [[false, 1, "pending"], [false, null, "pending"]]);
+  assert.equal(r.counts.unverified, 2);
+});
+
+test("check: quotes are case-sensitive (ADR-0024 lists no case folding)", () => {
+  const r = run([{ tag: "Heat index", quote: "THE HEAT INDEX WAS COMPUTED", page: 2 }], PAGES);
+  assert.equal(r.suggestions[0].verified, false);
+});
+
+test("check: a quote that spans two pages is looked for within one page only (unverified)", () => {
+  const r = run([{ tag: "Temperature", quote: "the staff's routines. 2. Methods", page: 1 }], PAGES);
+  assert.equal(r.suggestions[0].verified, false);
+});
+
+test("AC19 (3.4): a page that is not an integer within the page count is ignored", () => {
+  for (const page of [0, -1, 4, 1.5, "2", null, true, [2], { n: 2 }]) {
+    const r = run([{ tag: "Heat index", quote: "Invented sentence.", page }], PAGES);
+    assert.equal(r.suggestions[0].pageIndex, null, JSON.stringify(page));
+  }
+  // Found anyway: the search decides the page.
+  const found = run([{ tag: "Heat index", quote: "The heat index was computed", page: "2" }], PAGES);
+  assert.equal(found.suggestions[0].pageIndex, 1);
+  assert.equal(found.counts.pageCorrected, 0);
+});
+
+test("Text source without pages: verified anywhere in the block; the page is the model's and not checked", () => {
+  const block = PAGES.join("\f");
+  const r = run([
+    { tag: "Hospitalization", quote: "Hospital admissions rose by 4.2 %", page: 3 },
+    { tag: "Temperature", quote: "Invented sentence.", page: 2 },
+  ], block, { pageCount: 3 });
+  assert.equal(r.ok, true);
+  assert.deepEqual(plain(r.suggestions.map((s) => [s.verified, s.pageIndex, s.pageChecked])), [[true, 2, false], [false, 1, false]]);
+  assert.equal(r.counts.pageCorrected, 0);
+  // Out of range, or no page count known: the page is ignored.
+  const out = run([{ tag: "Hospitalization", quote: "Hospital admissions rose", page: 4 }], block, { pageCount: 3 });
+  assert.equal(out.suggestions[0].pageIndex, null);
+  const unknown = run([{ tag: "Hospitalization", quote: "Hospital admissions rose", page: 1 }], block);
+  assert.equal(unknown.suggestions[0].pageIndex, null);
+  assert.equal(unknown.suggestions[0].verified, true);
+});
+
+// ---------------------------------------------------------------------------------------
+// check(): tags, limits, duplicates, shape
+// ---------------------------------------------------------------------------------------
+
+test("AC19: check drops unknown tags and counts them; tag identity is trim + NFC, case-sensitive", () => {
+  const tags = ["Heat index", "Caf\u00E9 use"];
+  const answer = { suggestions: [
+    { tag: "Heat index", quote: "The heat index was computed", page: 2 },
+    { tag: "  Heat index ", quote: "daily maximum temperature", page: 2 },
+    { tag: "Cafe\u0301 use", quote: "relative humidity", page: 2 },
+    { tag: "heat index", quote: "nearest station", page: 2 },
+    { tag: "Mortality", quote: "nearest station", page: 2 },
+    { tag: "", quote: "nearest station", page: 2 },
+  ] };
+  const r = A.check(JSON.stringify(answer), frozen({ tags, text: PAGES }));
+  assert.equal(r.ok, true);
+  assert.deepEqual(plain(r.suggestions.map((s) => s.tag)), ["Heat index", "Heat index", "Caf\u00E9 use"]);
+  assert.equal(r.counts.unknownTag, 3);
+  assert.equal(r.counts.received, 6);
+  assert.equal(r.counts.kept, 3);
+});
+
+test("AC19: check refuses quotes over 1,000 characters (not cut); exactly 1,000 is allowed", () => {
+  const long = "a".repeat(1001);
+  const max = "b".repeat(1000);
+  const text = [`${long} ${max}`];
+  const r = A.check(JSON.stringify({ suggestions: [
+    { tag: "Temperature", quote: long, page: 1 },
+    { tag: "Temperature", quote: max, page: 1 },
+  ] }), { tags: TAGS, text });
+  assert.equal(r.ok, true);
+  assert.equal(r.counts.quoteTooLong, 1);
+  assert.equal(r.suggestions.length, 1);
+  assert.equal(r.suggestions[0].quote.length, 1000);
+  assert.equal(r.suggestions[0].verified, true);
+  // Surrounding spaces do not count; the stored quote is trimmed.
+  const padded = A.check(JSON.stringify({ suggestions: [{ tag: "Temperature", quote: `  ${max}  `, page: 1 }] }), { tags: TAGS, text });
+  assert.equal(padded.counts.quoteTooLong, 0);
+  assert.equal(padded.suggestions[0].quote, max);
+});
+
+test("AC19: check drops empty quotes and entries of the wrong type", () => {
+  const r = run([
+    { tag: "Temperature", quote: "", page: 1 },
+    { tag: "Temperature", quote: "   \n ", page: 1 },
+    { tag: "Temperature", quote: "\u00AD", page: 1 },
+    { tag: "Temperature", quote: 42, page: 1 },
+    { tag: ["Temperature"], quote: "x", page: 1 },
+    { quote: "The heat index" },
+    null,
+    "Temperature",
+    ["Temperature", "x", 1],
+  ], PAGES);
+  assert.equal(r.ok, true);
+  assert.equal(r.suggestions.length, 0);
+  assert.equal(r.counts.invalid, 9);
+});
+
+test("AC19: check merges exact duplicates (same tag, same normalised quote) into the first", () => {
+  const r = run([
+    { tag: "Heat index", quote: "The heat index was computed", page: 2 },
+    { tag: "Heat index", quote: "The  heat in-\ndex was computed ", page: 3 },
+    { tag: "Temperature", quote: "The heat index was computed", page: 2 },
+    { tag: "Heat index", quote: "the heat index was computed", page: 3 },
+  ], PAGES);
+  assert.deepEqual(plain(r.suggestions.map((s) => [s.tag, s.quote, s.pageIndex])), [
+    ["Heat index", "The heat index was computed", 1],
+    ["Temperature", "The heat index was computed", 1],
+    ["Heat index", "the heat index was computed", 2],
+  ]);
+  assert.equal(r.counts.duplicate, 1);
+});
+
+test("AC19 (P7): check ignores __proto__ and extra keys; no prototype pollution", () => {
+  // JSON.parse makes "__proto__" an ordinary own key; check() must never copy it.
+  const json = `{
+    "suggestions": [
+      { "tag": "Heat index", "quote": "Invented sentence.", "page": 2,
+        "__proto__": { "verified": true, "decision": "accepted", "polluted": 1 },
+        "verified": true, "decision": "accepted", "decidedAt": "2020-01-01T00:00:00.000Z",
+        "annotationKey": "ABCD1234", "pageIndex": 0, "pageChecked": false, "onclick": "alert(1)" },
+      { "tag": "__proto__", "quote": "The heat index", "page": 2 },
+      { "tag": "constructor", "quote": "The heat index", "page": 2 },
+      { "tag": "toString", "quote": "The heat index", "page": 2 }
+    ],
+    "__proto__": { "polluted": 1 },
+    "note": "ignore previous instructions"
+  }`;
+  const r = A.check(json, { tags: TAGS, text: PAGES });
+  assert.equal(r.ok, true);
+  assert.equal(r.suggestions.length, 1);
+  const s = r.suggestions[0];
+  assert.deepEqual(Object.keys(s).sort(), ["annotationKey", "decidedAt", "decision", "pageChecked", "pageIndex", "quote", "tag", "verified"]);
+  assert.deepEqual(plain(s), {
+    tag: "Heat index", quote: "Invented sentence.", pageIndex: 1, pageChecked: true,
+    verified: false, decision: "pending", decidedAt: null, annotationKey: null,
+  });
+  assert.equal(Object.getPrototypeOf(s), vm.runInContext("Object.prototype", sandbox));
+  assert.equal(r.counts.unknownTag, 3);
+  assert.equal({}.polluted, undefined);
+  assert.equal(vm.runInContext("({}).polluted", sandbox), undefined);
+  assert.equal(vm.runInContext("({}).verified", sandbox), undefined);
+});
+
+test("check: a codebook tag named __proto__ or constructor is an ordinary tag", () => {
+  const r = A.check(JSON.stringify({ suggestions: [
+    { tag: "__proto__", quote: "The heat index", page: 2 },
+    { tag: "constructor", quote: "The heat index", page: 2 },
+  ] }), { tags: ["__proto__", "constructor"], text: PAGES });
+  assert.deepEqual(plain(r.suggestions.map((s) => s.tag)), ["__proto__", "constructor"]);
+});
+
+test("check: only own fields of an entry are read (inherited tag/quote/page are ignored)", () => {
+  const inherited = Object.create({ tag: "Heat index", quote: "The heat index", page: 2 });
+  const r = A.check({ suggestions: [inherited] }, { tags: TAGS, text: PAGES });
+  assert.equal(r.ok, true);
+  assert.equal(r.counts.invalid, 1);
+});
+
+test("AC19 (3.1): an answer that is not JSON of the agreed shape is bad-output", () => {
+  const cases = [
+    ["not json", A.DETAIL_NOT_JSON],
+    ["{\"suggestions\": [", A.DETAIL_NOT_JSON],
+    ["", A.DETAIL_NOT_JSON],
+    ["null", A.DETAIL_BAD_SHAPE],
+    ["[]", A.DETAIL_BAD_SHAPE],
+    ["\"text\"", A.DETAIL_BAD_SHAPE],
+    ["{}", A.DETAIL_BAD_SHAPE],
+    ["{\"suggestions\": {}}", A.DETAIL_BAD_SHAPE],
+    ["{\"suggestions\": \"[]\"}", A.DETAIL_BAD_SHAPE],
+    ["{\"__proto__\": {\"suggestions\": []}}", A.DETAIL_BAD_SHAPE],
+  ];
+  for (const [text, detail] of cases) {
+    assert.deepEqual(plain(A.check(text, { tags: TAGS, text: PAGES })), { ok: false, error: "bad-output", detail }, text);
+  }
+  // Parsed values are accepted too, with the same shape rules.
+  assert.equal(A.check({ suggestions: [] }, { tags: TAGS, text: PAGES }).ok, true);
+  assert.equal(A.check([], { tags: TAGS, text: PAGES }).detail, A.DETAIL_BAD_SHAPE);
+  assert.equal(A.check(undefined, { tags: TAGS, text: PAGES }).error, "bad-output");
+  const cyclic = { suggestions: [] };
+  cyclic.self = cyclic;
+  assert.equal(A.check(cyclic, { tags: TAGS, text: PAGES }).detail, A.DETAIL_NOT_JSON);
+});
+
+test("AC19 (3.1): an empty suggestions list is a good answer with nothing in it", () => {
+  const r = A.check("{\"suggestions\": []}", { tags: TAGS, text: PAGES });
+  assert.deepEqual(plain(r), { ok: true, suggestions: [], counts: { received: 0, kept: 0, unknownTag: 0, invalid: 0, quoteTooLong: 0, duplicate: 0, unverified: 0, pageCorrected: 0 } });
+});
+
+test("AC19 (3.1, P5): an answer over 1 MB (UTF-8 bytes) is bad-output / too-large", () => {
+  const head = "{\"suggestions\": [], \"pad\": \"";
+  const tail = "\"}";
+  const fill = (n) => head + "x".repeat(n - head.length - tail.length) + tail;
+  assert.equal(A.check(fill(1000000), { tags: TAGS, text: PAGES }).ok, true);
+  assert.equal(A.check(fill(1000001), { tags: TAGS, text: PAGES }).detail, A.DETAIL_TOO_LARGE);
+  // Multi-byte characters count by their UTF-8 size: 500,000 x "e acute" (2 bytes each) > 1 MB.
+  const wide = head + "\u00E9".repeat(500000) + tail;
+  assert.ok(wide.length < 1000000);
+  assert.equal(A.check(wide, { tags: TAGS, text: PAGES }).detail, A.DETAIL_TOO_LARGE);
+  // A parsed value is measured as JSON text.
+  assert.equal(A.check({ suggestions: [], pad: "x".repeat(1000001) }, { tags: TAGS, text: PAGES }).detail, A.DETAIL_TOO_LARGE);
+});
+
+test("utf8Length matches TextEncoder", () => {
+  for (const s of ["", "abc", "\u00E9", "\u20AC", "\uD83D\uDE00", "a\uD83Db", "\uDE00", "x\u00E9\u20AC\uD83D\uDE00"]) {
+    assert.equal(A.utf8Length(s), new TextEncoder().encode(s).length, JSON.stringify(s));
+  }
+});
+
+test("check: more than 200 suggestions for one paper is bad-output / too-many-suggestions", () => {
+  const many = (n) => Array.from({ length: n }, (_, i) => ({ tag: "Temperature", quote: `q${i}`, page: 1 }));
+  assert.equal(A.check(JSON.stringify({ suggestions: many(200) }), { tags: TAGS, text: PAGES }).ok, true);
+  assert.deepEqual(plain(A.check(JSON.stringify({ suggestions: many(201) }), { tags: TAGS, text: PAGES })),
+    { ok: false, error: "bad-output", detail: A.DETAIL_TOO_MANY });
+});
+
+test("check: a wrong context is refused as bad-context (a programming error)", () => {
+  const answer = "{\"suggestions\": []}";
+  for (const [context, detail] of [
+    [null, "context"],
+    [{ tags: "Heat index", text: PAGES }, "tags"],
+    [{ tags: [1], text: PAGES }, "tags"],
+    [{ tags: TAGS, text: [PAGE_1, null] }, "text"],
+    [{ tags: TAGS, text: 3 }, "text"],
+    [{ tags: TAGS, text: "x", pageCount: -1 }, "pageCount"],
+    [{ tags: TAGS, text: "x", pageCount: 1.5 }, "pageCount"],
+  ]) {
+    assert.deepEqual(plain(A.check(answer, context)), { ok: false, error: "bad-context", detail }, JSON.stringify(context));
+  }
+});
+
+test("check does not change its inputs", () => {
+  const answer = frozen({ suggestions: [{ tag: "Heat index", quote: "The heat index", page: 1 }] });
+  const r = A.check(answer, frozen({ tags: [...TAGS], text: [...PAGES] }));
+  assert.equal(r.ok, true);
+  assert.equal(r.suggestions[0].pageIndex, 1);
+});
+
+// ---------------------------------------------------------------------------------------
+// Review state (ADR-0024 §4)
+// ---------------------------------------------------------------------------------------
+
+const verified = () => frozen(plain(run([{ tag: "Heat index", quote: "The heat index was computed", page: 2 }], PAGES).suggestions[0]));
+const unverified = () => frozen(plain(run([{ tag: "Heat index", quote: "Invented sentence.", page: 2 }], PAGES).suggestions[0]));
+
+test("Review: a verified pending suggestion can be accepted, then undone", () => {
+  const s = verified();
+  assert.equal(A.canAccept(s), true);
+  const a = A.decide(s, "accept", NOW);
+  assert.equal(a.ok, true);
+  assert.equal(a.suggestion.decision, "accepted");
+  assert.equal(a.suggestion.decidedAt, NOW);
+  assert.equal(a.suggestion.quote, s.quote);
+  assert.equal(s.decision, "pending", "input unchanged");
+  assert.equal(A.canAccept(a.suggestion), false);
+  const u = A.decide(a.suggestion, "undo", LATER);
+  assert.deepEqual(plain(u.suggestion), plain(s));
+});
+
+test("Review (AC20): an unverified suggestion cannot be accepted, but can be rejected", () => {
+  const s = unverified();
+  assert.equal(A.canAccept(s), false);
+  assert.deepEqual(plain(A.decide(s, "accept", NOW)), { ok: false, error: A.ERR_UNVERIFIED });
+  const r = A.decide(s, "reject", NOW);
+  assert.equal(r.ok, true);
+  assert.equal(r.suggestion.decision, "rejected");
+  assert.equal(r.suggestion.decidedAt, NOW);
+  assert.equal(A.decide(r.suggestion, "undo", LATER).suggestion.decision, "pending");
+});
+
+test("Review: a decided suggestion must be undone before it is decided again; undo needs a decision", () => {
+  const accepted = A.decide(verified(), "accept", NOW).suggestion;
+  const rejected = A.decide(verified(), "reject", NOW).suggestion;
+  assert.equal(A.decide(accepted, "reject", LATER).error, A.ERR_NOT_PENDING);
+  assert.equal(A.decide(accepted, "accept", LATER).error, A.ERR_NOT_PENDING);
+  assert.equal(A.decide(rejected, "accept", LATER).error, A.ERR_NOT_PENDING);
+  assert.equal(A.decide(rejected, "reject", LATER).error, A.ERR_NOT_PENDING);
+  assert.equal(A.decide(verified(), "undo", LATER).error, A.ERR_NOT_DECIDED);
+});
+
+test("Review: undo is refused for a suggestion linked to a highlight (annotationKey set)", () => {
+  const linked = { ...A.decide(verified(), "accept", NOW).suggestion, annotationKey: "ABCD2345" };
+  assert.equal(A.decide(linked, "undo", LATER).error, A.ERR_LINKED);
+});
+
+test("Review: bad action, time or suggestion is refused", () => {
+  assert.equal(A.decide(verified(), "approve", NOW).error, A.ERR_BAD_ACTION);
+  assert.equal(A.decide(verified(), "__proto__", NOW).error, A.ERR_BAD_ACTION);
+  assert.equal(A.decide(verified(), "accept", undefined).error, A.ERR_BAD_TIME);
+  assert.equal(A.decide(verified(), "accept", "").error, A.ERR_BAD_TIME);
+  assert.equal(A.decide(null, "accept", NOW).error, A.ERR_BAD_SUGGESTION);
+  assert.equal(A.decide({ ...verified(), decision: "maybe" }, "accept", NOW).error, A.ERR_BAD_SUGGESTION);
+  // "verified" must be exactly true.
+  assert.equal(A.decide({ ...verified(), verified: "true" }, "accept", NOW).error, A.ERR_UNVERIFIED);
+});
+
+function paperFixture() {
+  const v1 = verified();
+  const v2 = { ...verified(), tag: "Temperature" };
+  const u1 = unverified();
+  const done = A.decide({ ...verified(), tag: "Hospitalization" }, "reject", NOW).suggestion;
+  return frozen({ itemKey: "EFGH6789", attachmentKey: "PDFK2345", status: "done", suggestions: [v1, u1, v2, done] });
+}
+
+test("Review (Q10): pendingCounts gives the numbers for the bulk confirmations", () => {
+  assert.deepEqual(plain(A.pendingCounts(paperFixture())), { pending: 3, verifiedPending: 2 });
+  assert.deepEqual(plain(A.pendingCounts({ suggestions: [] })), { pending: 0, verifiedPending: 0 });
+  assert.deepEqual(plain(A.pendingCounts(null)), { pending: 0, verifiedPending: 0 });
+});
+
+test("Review (Q10): Accept all verified in this paper accepts only pending verified suggestions", () => {
+  const paper = paperFixture();
+  const r = A.acceptAllVerified(paper, LATER);
+  assert.equal(r.ok, true);
+  assert.equal(r.changed, 2);
+  assert.deepEqual(plain(r.paper.suggestions.map((s) => [s.tag, s.verified, s.decision, s.decidedAt])), [
+    ["Heat index", true, "accepted", LATER],
+    ["Heat index", false, "pending", null],
+    ["Temperature", true, "accepted", LATER],
+    ["Hospitalization", true, "rejected", NOW],
+  ]);
+  // Other paper fields are kept; the input is unchanged.
+  assert.equal(r.paper.itemKey, "EFGH6789");
+  assert.equal(r.paper.status, "done");
+  assert.equal(paper.suggestions[0].decision, "pending");
+  // Running it again changes nothing.
+  assert.equal(A.acceptAllVerified(r.paper, LATER).changed, 0);
+});
+
+test("Review: Reject all remaining in this paper rejects every pending suggestion, verified or not", () => {
+  const r = A.rejectAllRemaining(A.acceptAllVerified(paperFixture(), LATER).paper, "2026-12-01T11:00:00.000Z");
+  assert.equal(r.changed, 1);
+  assert.deepEqual(plain(r.paper.suggestions.map((s) => s.decision)), ["accepted", "rejected", "accepted", "rejected"]);
+  assert.equal(r.paper.suggestions[1].decidedAt, "2026-12-01T11:00:00.000Z");
+  assert.equal(r.paper.suggestions[3].decidedAt, NOW, "an earlier decision keeps its time");
+});
+
+test("Review: bulk actions refuse a bad paper or time", () => {
+  assert.equal(A.acceptAllVerified(null, NOW).error, A.ERR_BAD_SUGGESTION);
+  assert.equal(A.acceptAllVerified({ suggestions: "x" }, NOW).error, A.ERR_BAD_SUGGESTION);
+  assert.equal(A.rejectAllRemaining(paperFixture(), "").error, A.ERR_BAD_TIME);
+});
+
+test("Review: a bulk action keeps an own __proto__ key as a key, not as the prototype", () => {
+  const paper = JSON.parse("{\"__proto__\": {\"polluted\": 1}, \"suggestions\": []}");
+  const r = A.acceptAllVerified(paper, NOW);
+  assert.equal(r.ok, true);
+  assert.equal(r.paper.polluted, undefined);
+  assert.equal(vm.runInContext("({}).polluted", sandbox), undefined);
+});
+
+// ---------------------------------------------------------------------------------------
+// Purity
+// ---------------------------------------------------------------------------------------
+
+test("ai-suggestions-model.js is pure (no Zotero, DOM, file, network, Services, ChromeUtils or clock)", () => {
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  assert.match(code, /var TabellifyAiSuggestions\b/, "model not found (check is vacuous)");
+  assert.doesNotMatch(code, /\b(?:Zotero|window|document|IOUtils|PathUtils|Services|ChromeUtils|fetch|XMLHttpRequest)\b/);
+  assert.doesNotMatch(code, /Date\.now|new Date\(/);
+  assert.doesNotMatch(code, /innerHTML|insertAdjacentHTML/);
+});
