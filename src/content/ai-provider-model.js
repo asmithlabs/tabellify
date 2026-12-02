@@ -553,6 +553,42 @@ var TabellifyAiProvider = (() => {
     return out("bad-request");
   }
 
+  /** Client failure codes (TabellifyAiClient.ERRORS) whose request was never sent. */
+  const CLIENT_NOT_SENT = Object.freeze(["bad-url", "invalid-request"]);
+  /** Client failure codes that are Outcome kinds of the same name. */
+  const CLIENT_FAILURES = Object.freeze(["aborted", "timeout", "network", "too-large"]);
+
+  /**
+   * Turn the network client's send() result into the Outcome classify() reads. This is the
+   * one piece of glue between ai-client.js and this file, so it lives here (pure, tested)
+   * and not in the run controller.
+   *   { ok: true, status, headers, bodyText } -> { kind: "response", status,
+   *       retryAfter: headers["retry-after"] or null, bodyText, nowMs }
+   *   { ok: false, error: "aborted" | "timeout" | "network" | "too-large" } -> { kind: error }
+   *   { ok: false, error: "bad-url" | "invalid-request" } -> { kind: "not-sent" }
+   *       (nothing was sent; nextStep() stops the run without retrying)
+   *   anything else -> { kind: "network" }
+   * @param {unknown} clientResult  what TabellifyAiClient's send() resolved with
+   * @param {number} [nowMs]  the current time, for an HTTP-date retry-after
+   * @returns {Outcome}
+   */
+  function outcomeFromClient(clientResult, nowMs) {
+    if (!isPlainObject(clientResult)) return { kind: "network" };
+    if (clientResult.ok === true) {
+      const headers = isPlainObject(clientResult.headers) ? clientResult.headers : {};
+      const retryAfter = Object.hasOwn(headers, "retry-after") && typeof headers["retry-after"] === "string"
+        ? headers["retry-after"]
+        : null;
+      const outcome = { kind: "response", status: clientResult.status, retryAfter, bodyText: clientResult.bodyText };
+      if (Number.isFinite(nowMs)) outcome.nowMs = nowMs;
+      return outcome;
+    }
+    const error = clientResult.error;
+    if (CLIENT_FAILURES.includes(error)) return { kind: error };
+    if (CLIENT_NOT_SENT.includes(error)) return { kind: "not-sent" };
+    return { kind: "network" };
+  }
+
   /**
    * Classify the outcome of one request, as reported by the client.
    * @param {"anthropic" | "openai"} provider
@@ -573,6 +609,8 @@ var TabellifyAiProvider = (() => {
         return plain("too-large");
       case "network":
         return plain("network");
+      case "not-sent":
+        return plain("not-sent");
       case "response":
         break;
       default:
@@ -630,6 +668,12 @@ var TabellifyAiProvider = (() => {
       case "bad-request":
         // 400/404 and similar: the next paper would fail the same way (e.g. an unknown model).
         return stop("bad-request", "bad-request");
+      case "not-sent":
+        // The client refused the request before sending it (a URL outside the provider's
+        // base URL, or a malformed descriptor or key). Nothing reached the provider, and the
+        // next paper's request would be refused the same way, so retrying cannot help. Stored
+        // with the same reason as a 400 (see spec Q23).
+        return stop("bad-request", "not-sent");
       case "rate-limit":
         if (Number.isFinite(ra)) {
           if (ra > RETRY.maxRetryAfterSeconds) return stop("rate-limit", "retry-after-too-long");
@@ -812,6 +856,7 @@ var TabellifyAiProvider = (() => {
     buildTestKeyRequest,
     buildPaperRequest,
     // responses, errors, retries
+    outcomeFromClient,
     parseResponse,
     parseRetryAfter,
     classify,
@@ -840,15 +885,17 @@ var TabellifyAiProvider = (() => {
  * @typedef {{ inputTokens: number, outputTokens: number }} Usage
  * @typedef {{ tag: string, quote: string, page: number }} Suggestion
  * @typedef {"rate-limit" | "spend-limit" | "auth" | "overloaded" | "server" | "bad-request" |
- *   "timeout" | "network" | "cancelled" | "too-large" | "cut-off" | "refused" | "bad-output"} ErrorCode
+ *   "timeout" | "network" | "cancelled" | "too-large" | "cut-off" | "refused" | "bad-output" |
+ *   "not-sent"} ErrorCode
  * @typedef {{ ok: true, code: "ok", suggestions: Suggestion[], dropped: number, usage: Usage } |
  *   { ok: false, code: ErrorCode, usage: Usage }} ParseResult
  * @typedef {{ code: "ok" | ErrorCode, retryAfterSeconds: number | null, usage: Usage,
  *   ok?: boolean, suggestions?: Suggestion[], dropped?: number }} Classification
  * @typedef {{ kind: "response", status: number, retryAfter?: string | null, bodyText?: string, nowMs?: number } |
- *   { kind: "timeout" | "aborted" | "network" | "too-large" }} Outcome
- *   What the client reports: an HTTP answer (any status), or how the request failed
- *   (`aborted` = the user's Cancel or the tab closing; `too-large` = body over 1 MB).
+ *   { kind: "timeout" | "aborted" | "network" | "too-large" | "not-sent" }} Outcome
+ *   What the client reports (see outcomeFromClient()): an HTTP answer (any status), or how
+ *   the request failed (`aborted` = the user's Cancel or the tab closing; `too-large` = body
+ *   over 1 MB; `not-sent` = the client refused the request before sending it).
  * @typedef {{ action: "accept" } | { action: "retry", delayMs: number } |
  *   { action: "next-paper", reason: string, detail: string, hint?: string } |
  *   { action: "stop-run", reason: string, detail: string }} Decision

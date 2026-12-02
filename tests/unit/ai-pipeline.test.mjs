@@ -207,14 +207,11 @@ function makeClient(reply, extra = {}) {
 }
 
 /**
- * The controller's glue (T11, not built yet): client result -> provider Outcome.
- * The client keeps header names lower-case ("retry-after").
+ * The controller's glue: client result -> provider Outcome. It is the provider model's own
+ * pure function (TabellifyAiProvider.outcomeFromClient), so these tests exercise the real one.
  */
 function toOutcome(result, nowMs = NOW_MS) {
-  if (result.ok) {
-    return { kind: "response", status: result.status, retryAfter: result.headers["retry-after"] ?? null, bodyText: result.bodyText, nowMs };
-  }
-  return { kind: result.error };
+  return P.outcomeFromClient(result, nowMs);
 }
 
 /** The text items of a sent request body (Anthropic or OpenAI), in order. */
@@ -389,21 +386,24 @@ test("contract: every client failure code maps to an Outcome the provider model 
   }
 });
 
-test(
-  "contract: a request the client refuses before sending (bad-url / invalid-request) is not retried as a network error",
-  {
-    todo:
-      "MISMATCH: TabellifyAiClient returns { ok:false, error:'bad-url' | 'bad-request' } (nothing sent), " +
-      "but TabellifyAiProvider.classify() has no Outcome kind for them and falls back to 'network', so " +
-      "nextStep() retries 3 times and then moves on to the next paper instead of stopping the run.",
-  },
-  () => {
-    for (const error of [Client.ERRORS.BAD_URL, Client.ERRORS.INVALID_REQUEST]) {
-      const step = P.nextStep(P.classify("anthropic", toOutcome({ ok: false, error })), 0);
+test("contract: a request the client refuses before sending (bad-url / invalid-request) stops the run without a retry", () => {
+  for (const error of [Client.ERRORS.BAD_URL, Client.ERRORS.INVALID_REQUEST]) {
+    const outcome = toOutcome({ ok: false, error });
+    assert.deepEqual(plain(outcome), { kind: "not-sent" }, error);
+    for (let retries = 0; retries <= P.RETRY.maxRetries; retries++) {
+      const step = P.nextStep(P.classify("anthropic", outcome), retries);
       assert.equal(step.action, "stop-run", `${error}: ${JSON.stringify(step)}`);
     }
-  },
-);
+  }
+});
+
+test("contract: every client error code has an Outcome mapping (none falls back to network by accident)", () => {
+  for (const error of Object.values(Client.ERRORS)) {
+    const kind = P.outcomeFromClient({ ok: false, error }).kind;
+    if (error === "network") assert.equal(kind, "network");
+    else assert.notEqual(kind, "network", error);
+  }
+});
 
 test(
   "contract: every paper reason nextStep() can return is a reason ai-runs.json accepts (ADR-0024 §1)",
@@ -414,7 +414,7 @@ test(
       "'bad-request', so savePaper(status:'error', reason:'bad-request') is refused with 'invalid'.",
   },
   () => {
-    const codes = ["rate-limit", "spend-limit", "auth", "overloaded", "server", "bad-request", "timeout", "network",
+    const codes = ["rate-limit", "spend-limit", "auth", "overloaded", "server", "bad-request", "not-sent", "timeout", "network",
       "cancelled", "too-large", "cut-off", "refused", "bad-output"];
     const bad = [];
     for (const code of codes) {

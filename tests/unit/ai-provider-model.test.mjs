@@ -445,6 +445,40 @@ test("classify: transport outcomes and 2xx", () => {
   assert.equal(M.classify("openai", { kind: "response", status: 200, bodyText: openaiBody({ status: "incomplete", incomplete_details: { reason: "max_output_tokens" } }) }).code, "cut-off");
 });
 
+test("outcomeFromClient: maps the client's send() result to an Outcome", () => {
+  const o = (r, now) => plain(M.outcomeFromClient(r, now));
+  const NOW = Date.parse("2026-12-02T10:00:00Z");
+  assert.deepEqual(o({ ok: true, status: 200, headers: { "request-id": "r1" }, bodyText: "{}" }, NOW), {
+    kind: "response", status: 200, retryAfter: null, bodyText: "{}", nowMs: NOW,
+  });
+  assert.deepEqual(o({ ok: true, status: 429, headers: { "retry-after": "12" }, bodyText: "" }), {
+    kind: "response", status: 429, retryAfter: "12", bodyText: "",
+  });
+  // Missing or odd headers: no retry-after.
+  assert.equal(o({ ok: true, status: 200, bodyText: "" }).retryAfter, null);
+  assert.equal(o({ ok: true, status: 200, headers: { "retry-after": 5 }, bodyText: "" }).retryAfter, null);
+  for (const kind of ["aborted", "timeout", "network", "too-large"]) assert.deepEqual(o({ ok: false, error: kind }), { kind });
+  for (const error of ["bad-url", "invalid-request"]) assert.deepEqual(o({ ok: false, error }), { kind: "not-sent" });
+  for (const bad of [null, undefined, "x", { ok: false, error: "strange" }, { ok: false }]) {
+    assert.deepEqual(o(bad), { kind: "network" }, JSON.stringify(bad));
+  }
+  // An HTTP-date retry-after is read with the given time.
+  const at = new Date(NOW + 30000).toUTCString();
+  const cls = M.classify("anthropic", M.outcomeFromClient({ ok: true, status: 429, headers: { "retry-after": at }, bodyText: "" }, NOW));
+  assert.equal(cls.code, "rate-limit");
+  assert.equal(cls.retryAfterSeconds, 30);
+});
+
+test("not-sent: classified as such and stops the run at once, never retried", () => {
+  assert.equal(M.classify("anthropic", { kind: "not-sent" }).code, "not-sent");
+  assert.equal(M.classifyTestKey("openai", { kind: "not-sent" }).code, "not-sent");
+  for (let r = 0; r <= M.RETRY.maxRetries; r++) {
+    assert.deepEqual(plain(M.nextStep({ code: "not-sent", retryAfterSeconds: null }, r)), {
+      action: "stop-run", reason: "bad-request", detail: "not-sent",
+    });
+  }
+});
+
 test("parseRetryAfter: seconds and HTTP dates", () => {
   assert.equal(M.parseRetryAfter("7"), 7);
   assert.equal(M.parseRetryAfter(" 30 "), 30);
