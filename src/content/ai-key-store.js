@@ -84,6 +84,19 @@ var TabellifyAiKeyStore = {
     REMOVE_FAILED: "remove-failed", // the Login Manager refused to remove an entry
   }),
 
+  /**
+   * A result object that carries the plain key in a NON-ENUMERABLE `key` property
+   * (ADR-0022 §4). `result.key` reads it as usual, but JSON.stringify(result), a spread
+   * `{ ...result }`, Object.keys() and most debug printers skip it, so logging or storing a
+   * whole result by mistake does not copy the key. (Enumerable = shown when an object's
+   * properties are listed; defineProperty makes it false.)
+   * @param {Record<string, unknown>} fields  the other fields
+   * @param {string} key
+   */
+  withHiddenKey(fields, key) {
+    return Object.defineProperty(fields, "key", { value: key, enumerable: false, writable: false, configurable: false });
+  },
+
   /** @param {unknown} provider */
   isProvider(provider) {
     return typeof provider === "string" && this.PROVIDERS.includes(provider);
@@ -108,7 +121,7 @@ var TabellifyAiKeyStore = {
     if (trimmed === "") return { ok: false, code: this.ERRORS.EMPTY_KEY };
     if (trimmed.length > this.MAX_KEY_LENGTH) return { ok: false, code: this.ERRORS.KEY_TOO_LONG };
     if (!/^[\x21-\x7E]+$/.test(trimmed)) return { ok: false, code: this.ERRORS.KEY_BAD_CHARS };
-    return { ok: true, key: trimmed };
+    return this.withHiddenKey({ ok: true }, trimmed);
   },
 
   /**
@@ -239,13 +252,14 @@ var TabellifyAiKeyStore = {
 
       /**
        * The key for one provider, decrypted. Call only right before a request is sent.
+       * `key` is a non-enumerable property (see withHiddenKey()): read it as `result.key`.
        * @param {string} provider
        * @returns {Promise<{ status: "found", key: string, mode: string } | { status: "none" } | { status: "error", code: string }>}
        */
       async getKey(provider) {
         if (!M.isProvider(provider)) return { status: "error", code: M.ERRORS.BAD_PROVIDER };
         const inMemory = sessionKeys.get(provider);
-        if (inMemory !== undefined) return { status: "found", key: inMemory, mode: M.MODES.SESSION };
+        if (inMemory !== undefined) return M.withHiddenKey({ status: "found", mode: M.MODES.SESSION }, inMemory);
         let entries;
         try {
           entries = findEntries(provider);
@@ -261,7 +275,7 @@ var TabellifyAiKeyStore = {
           const plain = await osKeyStore.decrypt(entries[0].password);
           const clean = M.cleanKey(plain);
           if (!clean.ok) return { status: "error", code: M.ERRORS.DECRYPT_FAILED };
-          return { status: "found", key: clean.key, mode: M.MODES.PERSISTENT };
+          return M.withHiddenKey({ status: "found", mode: M.MODES.PERSISTENT }, clean.key);
         } catch {
           return { status: "error", code: M.ERRORS.DECRYPT_FAILED };
         }

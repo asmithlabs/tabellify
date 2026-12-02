@@ -21,6 +21,8 @@ const S = sandbox.TabellifyAiKeyStore;
 
 // Objects made inside the sandbox have other prototypes; compare as plain JSON values.
 const plain = (v) => JSON.parse(JSON.stringify(v));
+/** plain(), plus the hidden (non-enumerable) key of a found / cleaned result. */
+const withKey = (v) => ({ ...plain(v), key: v.key });
 
 const KEY_A = "sk-ant-api03-ABCdef_123-xyz";
 const KEY_O = "sk-proj-QRS_456-uvw";
@@ -114,12 +116,35 @@ test("constants: origin, realm and username as ADR-0022 §1 names them", () => {
   assert.deepEqual(plain(S.PROVIDERS), ["anthropic", "openai"]);
 });
 
+test("the key in a found or cleaned result is hidden from JSON.stringify, spread and Object.keys", async () => {
+  const { store } = setup();
+  await store.setKey("anthropic", KEY_A);
+  const found = await store.getKey("anthropic");
+  assert.equal(found.key, KEY_A, "readable as result.key");
+  assert.ok(!JSON.stringify(found).includes(KEY_A));
+  assert.ok(!JSON.stringify({ wrapped: [found] }).includes(KEY_A));
+  assert.deepEqual(Object.keys(found).sort(), ["mode", "status"]);
+  assert.equal({ ...found }.key, undefined);
+  assert.equal(Object.getOwnPropertyDescriptor(found, "key").enumerable, false);
+  assert.throws(() => { found.key = "other"; }, TypeError, "read-only (strict mode)");
+  // Session-only keys too.
+  const session = setup({ omit: ["osKeyStore"] }).store;
+  await session.setKey("openai", KEY_O);
+  const s = await session.getKey("openai");
+  assert.equal(s.key, KEY_O);
+  assertNoKey(s, KEY_O);
+  // cleanKey() as well.
+  const c = S.cleanKey(KEY_A);
+  assert.equal(c.key, KEY_A);
+  assertNoKey(c, KEY_A);
+});
+
 test("cleanKey: trims, rejects empty, too long, control / space / non-ASCII characters", () => {
-  assert.deepEqual(plain(S.cleanKey(`  ${KEY_A}\n`)), { ok: true, key: KEY_A });
+  assert.deepEqual(withKey(S.cleanKey(`  ${KEY_A}\n`)), { ok: true, key: KEY_A });
   for (const bad of ["", "   ", "\n\t", null, undefined, 42, {}]) {
     assert.deepEqual(plain(S.cleanKey(bad)), { ok: false, code: "empty-key" }, String(bad));
   }
-  assert.deepEqual(plain(S.cleanKey("a".repeat(512))), { ok: true, key: "a".repeat(512) });
+  assert.deepEqual(withKey(S.cleanKey("a".repeat(512))), { ok: true, key: "a".repeat(512) });
   assert.deepEqual(plain(S.cleanKey("a".repeat(513))), { ok: false, code: "key-too-long" });
   for (const bad of ["sk-a\u0000b", "sk-a\nb", "sk a", "sk-\u007Fx", "sk-é", "sk-​x", "sk-\u0085x"]) {
     assert.deepEqual(plain(S.cleanKey(bad)), { ok: false, code: "key-bad-chars" }, JSON.stringify(bad));
@@ -150,8 +175,8 @@ test("setKey again: modifies the existing entry (no second entry); providers are
   assert.deepEqual(plain(r), { status: "saved", mode: "persistent" });
   assert.equal(L.entries.length, 2);
   assert.ok(L.calls.some((c) => c[0] === "modifyLogin"));
-  assert.deepEqual(plain(await store.getKey("anthropic")), { status: "found", key: "sk-ant-new", mode: "persistent" });
-  assert.deepEqual(plain(await store.getKey("openai")), { status: "found", key: KEY_O, mode: "persistent" });
+  assert.deepEqual(withKey(await store.getKey("anthropic")), { status: "found", key: "sk-ant-new", mode: "persistent" });
+  assert.deepEqual(withKey(await store.getKey("openai")), { status: "found", key: KEY_O, mode: "persistent" });
 });
 
 test("setKey: duplicate entries are reduced to one (the newest key wins)", async () => {
@@ -160,7 +185,7 @@ test("setKey: duplicate entries are reduced to one (the newest key wins)", async
   L.entries.push(new FakeLoginInfo(S.ORIGIN, null, S.realm("openai"), "API Key", "enc:old2", "", ""));
   assert.deepEqual(plain(await store.setKey("openai", KEY_O)), { status: "saved", mode: "persistent" });
   assert.equal(L.entries.length, 1);
-  assert.deepEqual(plain(await store.getKey("openai")), { status: "found", key: KEY_O, mode: "persistent" });
+  assert.deepEqual(withKey(await store.getKey("openai")), { status: "found", key: KEY_O, mode: "persistent" });
 });
 
 test("setKey: entries of other usernames, realms or origins are never touched", async () => {
@@ -205,7 +230,7 @@ test("ADR-0022 §2: encrypt fails → session-only memory, mode \"session\", not
   assert.equal(L.entries.length, 0);
   assert.ok(!L.calls.some((c) => c[0] === "addLoginAsync" || c[0] === "modifyLogin"));
   assert.deepEqual(plain(await store.hasKey("anthropic")), { status: "saved", mode: "session" });
-  assert.deepEqual(plain(await store.getKey("anthropic")), { status: "found", key: KEY_A, mode: "session" });
+  assert.deepEqual(withKey(await store.getKey("anthropic")), { status: "found", key: KEY_A, mode: "session" });
   // Memory only: a new store (a new workspace / Zotero session) has no key.
   const again = S.create({ logins: L, LoginInfo: FakeLoginInfo, osKeyStore: fakeOsKeyStore({ failEncrypt: true }) });
   assert.deepEqual(plain(await again.hasKey("anthropic")), { status: "none" });
@@ -236,7 +261,7 @@ test("session fallback removes an older saved entry, so it cannot come back afte
   await S.create({ logins: L2, LoginInfo: FakeLoginInfo, osKeyStore: fakeOsKeyStore() }).setKey("openai", KEY_O);
   const bad2 = S.create({ logins: L2, LoginInfo: FakeLoginInfo, osKeyStore: fakeOsKeyStore({ failEncrypt: true }) });
   assert.deepEqual(plain(await bad2.setKey("openai", "sk-new")), { status: "saved", mode: "session", oldEntryRemoved: false });
-  assert.deepEqual(plain(await bad2.getKey("openai")), { status: "found", key: "sk-new", mode: "session" });
+  assert.deepEqual(withKey(await bad2.getKey("openai")), { status: "found", key: "sk-new", mode: "session" });
 });
 
 test("missing platform objects: no osKeyStore / LoginInfo → session; no logins → session, reads find nothing", async () => {
@@ -244,7 +269,7 @@ test("missing platform objects: no osKeyStore / LoginInfo → session; no logins
     const { L, store } = setup({ omit });
     assert.deepEqual(plain(await store.setKey("anthropic", KEY_A)), { status: "saved", mode: "session", oldEntryRemoved: true }, omit.join());
     assert.equal(L.entries.length, 0);
-    assert.deepEqual(plain(await store.getKey("anthropic")), { status: "found", key: KEY_A, mode: "session" });
+    assert.deepEqual(withKey(await store.getKey("anthropic")), { status: "found", key: KEY_A, mode: "session" });
   }
   const bare = S.create();
   assert.deepEqual(plain(await bare.hasKey("openai")), { status: "none" });
@@ -260,7 +285,7 @@ test("a persistent save replaces a session key from earlier", async () => {
   await store.setKey("anthropic", "sk-session");
   fail = false;
   assert.deepEqual(plain(await store.setKey("anthropic", KEY_A)), { status: "saved", mode: "persistent" });
-  assert.deepEqual(plain(await store.getKey("anthropic")), { status: "found", key: KEY_A, mode: "persistent" });
+  assert.deepEqual(withKey(await store.getKey("anthropic")), { status: "found", key: KEY_A, mode: "persistent" });
 });
 
 test("Login Manager write fails → store-failed (key not kept in memory, no key in result)", async () => {
@@ -281,7 +306,7 @@ test("getKey: decrypts with the default reauth (no argument); none / errors as c
   assert.deepEqual(plain(await store.getKey("openai")), { status: "none" });
   await store.setKey("openai", KEY_O);
   O.calls.length = 0;
-  assert.deepEqual(plain(await store.getKey("openai")), { status: "found", key: KEY_O, mode: "persistent" });
+  assert.deepEqual(withKey(await store.getKey("openai")), { status: "found", key: KEY_O, mode: "persistent" });
   assert.deepEqual(O.calls, [["decrypt", undefined]]);
   assert.deepEqual(plain(await store.getKey("nope")), { status: "error", code: "bad-provider" });
   // A damaged or foreign cipher text: decrypt-failed, never the stored text.
@@ -373,7 +398,7 @@ test("concurrent saves are serialized: one entry, the last key wins", async () =
   const { L, store } = setup();
   await Promise.all([store.setKey("anthropic", "sk-one"), store.setKey("anthropic", "sk-two"), store.setKey("anthropic", "sk-three")]);
   assert.equal(L.entries.length, 1);
-  assert.deepEqual(plain(await store.getKey("anthropic")), { status: "found", key: "sk-three", mode: "persistent" });
+  assert.deepEqual(withKey(await store.getKey("anthropic")), { status: "found", key: "sk-three", mode: "persistent" });
 });
 
 test("no method throws or rejects, even with throwing platform objects", async () => {
