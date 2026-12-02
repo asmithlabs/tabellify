@@ -5,19 +5,24 @@
 // Scope: every src/content/ai-*.js file, AND every other .js file under src/ whose code
 // (comments removed) names TabellifyAiKeyStore, TabellifyAiClient or TabellifyAiProvider:
 // that is where keys, requests and answers are handled (today only the ai-*.js files; the
-// workspace controller joins automatically when it starts using them). In those files, no
-// log call may pass an identifier named key, apiKey, prompt, quote, text, title, auth,
-// headers, init, body, bodyText, pages, hint, hints, plain, cipher, password, request,
-// response or result, as an argument, inside a template ${…}, or as a property (x.apiKey),
-// and no log call may contain JSON.stringify (it would copy a whole object, whatever its
-// field names). Log calls are: Zotero.debug( / logError( / log( / warn(, console.<any>(,
-// dump(, Cu.reportError( (or Components.utils.reportError(),
-// Services.console.logStringMessage(, and a log helper (log(, this.log(, W.log(, …).
-// Text inside string literals does not count ("Key saved" is not the variable `key`).
+// workspace controller joins automatically when it starts using them). In those files every
+// argument of a log call must be on an ALLOWLIST (spec F010 AC10, ADR-0023 §4: counts, codes
+// and timings only):
+//   - a string literal ('…', "…"), or a number;
+//   - a template literal `…` whose ${…} parts are each an allowed name (below);
+//   - an allowed name, or a property of one (counts.kept): provider, status, statusOrCode,
+//     code, counts, reason, detail, phase;
+//   - several of these joined with "+".
+// Anything else (paper, suggestions, answer, item, e, JSON.stringify(…), a call …) is
+// flagged. Log calls are: Zotero.debug( / logError( / log( / warn(, console.<any>(, dump(,
+// Cu.reportError( (or Components.utils.reportError(), Services.console.logStringMessage( /
+// logMessage(, and a log helper (log(, this.log(, W.log(, …; not Math.log). Also flagged:
+// a log function stored under another name (`const d = Zotero.debug`, `{ w: console.warn }`),
+// whose calls the patterns above would not see.
 //
-// HEURISTIC, not a proof (like the other static guards): a key copied into a variable with
-// an innocent name first is not caught. The unit tests (tests/unit/ai-client.test.mjs) check
-// the real log lines; review is the third line.
+// HEURISTIC, not a proof (like the other static guards): a value copied into a variable
+// with an allowed name first is not caught. The unit tests (tests/unit/ai-client.test.mjs)
+// check the real log lines; review is the third line.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -29,47 +34,45 @@ import { stripComments } from "../helpers/strip-comments.mjs";
 const srcDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src");
 const contentDir = join(srcDir, "content");
 
-/** Identifiers that must never reach a log call in an AI file (spec F010 AC10). */
-export const FORBIDDEN_NAMES = [
-  "key", "apiKey", "prompt", "quote", "text", "title",
-  // request and answer parts: the key header, the paper text, the raw answer
-  "auth", "headers", "init", "body", "bodyText", "pages", "hint", "hints",
-  // key store values
-  "plain", "cipher", "password",
-  // whole objects that hold any of the above
-  "request", "response", "result",
-];
+/** The only names a log call in an AI file may pass (spec F010 AC10: counts and codes). */
+export const ALLOWED_LOG_NAMES = ["provider", "status", "statusOrCode", "code", "counts", "reason", "detail", "phase"];
 
 /** The globals whose users handle keys, requests and answers (see the scope above). */
 export const AI_GLOBALS = ["TabellifyAiKeyStore", "TabellifyAiClient", "TabellifyAiProvider"];
 
+/** The log functions themselves (without the call's "("). */
+const LOG_FUNCTIONS = [
+  "\\bZotero\\s*\\.\\s*(?:debug|logError|log|warn)",
+  "\\bconsole\\s*\\.\\s*[\\w$]+",
+  "(?<![\\w$.])dump",
+  "\\b(?:Cu|Components\\s*\\.\\s*utils)\\s*\\.\\s*reportError",
+  "\\bServices\\s*\\.\\s*console\\s*\\.\\s*log(?:StringMessage|Message)",
+];
+
 /**
- * Start of a log call: Zotero.debug( / logError( / log( / warn(, console.x(, dump(,
- * Cu.reportError( / Components.utils.reportError(, Services.console.logStringMessage(,
- * log( / a.log(.
+ * Start of a log call: one of LOG_FUNCTIONS, or a log helper log( / a.log( / a.b.log( (not
+ * Math.log).
  */
 const LOG_CALL = new RegExp(
-  [
-    "\\bZotero\\s*\\.\\s*(?:debug|logError|log|warn)",
-    "\\bconsole\\s*\\.\\s*[\\w$]+",
-    "(?<![\\w$.])dump",
-    "\\b(?:Cu|Components\\s*\\.\\s*utils)\\s*\\.\\s*reportError",
-    "\\bServices\\s*\\.\\s*console\\s*\\.\\s*logStringMessage",
-    "(?<![\\w$])(?:[\\w$]+\\s*\\.\\s*)?log",
-  ].map((p) => `(?:${p})`).join("|") + "\\s*\\(",
+  // The whole alternation in one group, so "\\s*\\(" follows every alternative.
+  `(?:${[...LOG_FUNCTIONS, "(?<![\\w$.])(?!Math\\s*\\.)(?:[\\w$]+\\s*\\.\\s*)*log"].map((p) => `(?:${p})`).join("|")})\\s*\\(`,
   "g",
 );
 
-const FORBIDDEN_RE = new RegExp(`(?<![\\w$])(?:${FORBIDDEN_NAMES.join("|")})(?![\\w$])`);
+/**
+ * A log function stored under another name: `= Zotero.debug`, `: console.warn`,
+ * `= Services.console.logMessage.bind(…)` … (a reference that is not called right there).
+ */
+const LOGGER_ALIAS = new RegExp(`[=:]\\s*(?:${LOG_FUNCTIONS.join("|")})(?![\\w$]|\\s*\\()`, "g");
 
-/** JSON.stringify copies a whole object into the line, whatever its field names. */
-const STRINGIFY_RE = /\bJSON\s*\.\s*stringify\b/;
+/** An allowed name, or a property chain on one (counts.kept). */
+const ALLOWED_VALUE_RE = new RegExp(`^(?:${ALLOWED_LOG_NAMES.join("|")})(?:\\s*\\.\\s*[A-Za-z_$][\\w$]*)*$`);
 
 /**
  * Argument text of every log call in `code` (comments already removed), with parentheses
  * matched by counting.
  * @param {string} code
- * @returns {Array<{ line: number, args: string }>}
+ * @returns {Array<{ line: number, args: string, definition: boolean }>}
  */
 export function logCalls(code) {
   const out = [];
@@ -81,52 +84,89 @@ export function logCalls(code) {
       if (code[i] === "(") depth++;
       else if (code[i] === ")") depth--;
     }
-    out.push({ line: code.slice(0, m.index).split("\n").length, args: code.slice(start, i - 1) });
+    // `log(message) {` is a method or function DEFINITION, not a call.
+    const definition = /^\s*\{/.test(code.slice(i, i + 20));
+    out.push({ line: code.slice(0, m.index).split("\n").length, args: code.slice(start, i - 1), definition });
   }
   return out;
 }
 
 /**
- * Remove the literal text of strings, keeping the code inside template `${…}` parts.
- * '…' and "…" become '' and ""; `a ${x} b` becomes ` ${x} `.
- * @param {string} args
+ * Split `text` at top-level `sep` characters (not inside brackets, strings or templates).
+ * @param {string} text
+ * @param {string} sep  one character
+ * @returns {string[]}
  */
-export function codeOnly(args) {
-  let out = "";
-  let i = 0;
-  while (i < args.length) {
-    const c = args[i];
-    if (c === "'" || c === '"') {
+export function splitTopLevel(text, sep) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "'" || c === '"' || c === "`") {
+      // Skip the whole literal (a template's ${…} parts are checked separately).
       let j = i + 1;
-      while (j < args.length && args[j] !== c) j += args[j] === "\\" ? 2 : 1;
-      out += c + c;
-      i = j + 1;
-    } else if (c === "`") {
-      let j = i + 1;
-      out += "`";
-      while (j < args.length && args[j] !== "`") {
-        if (args[j] === "\\") { j += 2; continue; }
-        if (args[j] === "$" && args[j + 1] === "{") {
-          let depth = 1;
-          let k = j + 2;
-          for (; k < args.length && depth > 0; k++) {
-            if (args[k] === "{") depth++;
-            else if (args[k] === "}") depth--;
-          }
-          out += ` ${codeOnly(args.slice(j + 2, k - 1))} `;
-          j = k;
-          continue;
-        }
+      let inner = 0;
+      while (j < text.length && (text[j] !== c || inner > 0)) {
+        if (text[j] === "\\") j++;
+        else if (c === "`" && text[j] === "$" && text[j + 1] === "{") { inner++; j++; }
+        else if (c === "`" && inner > 0 && text[j] === "}") inner--;
         j++;
       }
-      out += "`";
-      i = j + 1;
-    } else {
-      out += c;
-      i++;
+      i = j;
+    } else if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c)) depth--;
+    else if (c === sep && depth === 0) {
+      parts.push(text.slice(start, i));
+      start = i + 1;
     }
   }
-  return out;
+  parts.push(text.slice(start));
+  return parts;
+}
+
+/**
+ * The code of each ${…} part of a template literal, or null when `text` is not exactly one
+ * template literal.
+ * @param {string} text  trimmed
+ * @returns {string[] | null}
+ */
+function templateParts(text) {
+  if (!text.startsWith("`") || !text.endsWith("`") || text.length < 2) return null;
+  const parts = [];
+  let i = 1;
+  const end = text.length - 1;
+  while (i < end) {
+    if (text[i] === "\\") { i += 2; continue; }
+    if (text[i] === "`") return null; // two templates side by side, not one
+    if (text[i] === "$" && text[i + 1] === "{") {
+      let depth = 1;
+      let k = i + 2;
+      for (; k < end && depth > 0; k++) {
+        if (text[k] === "{") depth++;
+        else if (text[k] === "}") depth--;
+      }
+      parts.push(text.slice(i + 2, k - 1));
+      i = k;
+      continue;
+    }
+    i++;
+  }
+  return parts;
+}
+
+/**
+ * Whether one operand of a log argument is allowed (see the allowlist at the top).
+ * @param {string} operand
+ * @returns {boolean}
+ */
+export function allowedLogOperand(operand) {
+  const t = operand.trim();
+  if (/^(["'])(?:\\.|(?!\1)[^\\])*\1$/.test(t)) return true; // a string literal
+  if (/^-?\d[\d_]*(?:\.\d+)?$/.test(t)) return true; // a number
+  if (ALLOWED_VALUE_RE.test(t)) return true;
+  const parts = templateParts(t);
+  return parts !== null && parts.every((p) => ALLOWED_VALUE_RE.test(p.trim()));
 }
 
 /**
@@ -135,12 +175,17 @@ export function codeOnly(args) {
  */
 export function findSecretLogs(code) {
   const hits = [];
-  for (const { line, args } of logCalls(code)) {
-    // Skip a helper's own definition, e.g. `log(message) {`.
-    if (/^\s*message\s*$/.test(args)) continue;
-    const code = codeOnly(args);
-    const m = code.match(FORBIDDEN_RE) ?? code.match(STRINGIFY_RE);
-    if (m) hits.push({ line, name: m[0].replace(/\s+/g, ""), text: args.replace(/\s+/g, " ").trim() });
+  for (const { line, args, definition } of logCalls(code)) {
+    // A log helper's own definition, e.g. `log(message) {`, is not a call.
+    if (definition) continue;
+    const bad = splitTopLevel(args, ",")
+      .filter((arg) => arg.trim() !== "")
+      .flatMap((arg) => splitTopLevel(arg, "+"))
+      .find((operand) => !allowedLogOperand(operand));
+    if (bad !== undefined) hits.push({ line, name: bad.replace(/\s+/g, " ").trim(), text: args.replace(/\s+/g, " ").trim() });
+  }
+  for (const m of code.matchAll(LOGGER_ALIAS)) {
+    hits.push({ line: code.slice(0, m.index).split("\n").length, name: "logger alias", text: m[0].replace(/\s+/g, " ").trim() });
   }
   return hits;
 }
@@ -170,7 +215,7 @@ const srcFiles = listJs(srcDir).map((full) => ({
 }));
 const scope = aiScope(srcFiles);
 
-test("AC10: no log call in the AI files passes a secret, request, answer or paper text, or JSON.stringify", () => {
+test("AC10: every log call in the AI files passes only allowlisted values (no secret, request, answer or paper text)", () => {
   assert.ok(scope.includes("content/ai-client.js"), "ai-client.js not scanned (check is vacuous)");
   assert.ok(scope.includes("content/ai-key-store.js"), "ai-key-store.js not scanned");
   let calls = 0;
@@ -186,7 +231,7 @@ test("AC10: no log call in the AI files passes a secret, request, answer or pape
 test("AC10: ai-client.js logs only the fixed \"Tabellify: AI request\" line", () => {
   const code = stripComments(readFileSync(join(contentDir, "ai-client.js"), "utf8"), ".js");
   const calls = logCalls(code).map((c) => c.args.trim());
-  assert.deepEqual(calls, ["`Tabellify: AI request ${provider} ${statusOrCode}`"]);
+  assert.deepEqual(calls.filter((c, i) => !logCalls(code)[i].definition), ["`Tabellify: AI request ${provider} ${statusOrCode}`"]);
   assert.doesNotMatch(code, /\bconsole\s*\./);
   assert.doesNotMatch(code, /\bZotero\b/);
 });
@@ -226,6 +271,30 @@ test("AC10: self-test: forbidden identifiers in log calls are caught", () => {
     "log(JSON.stringify(stats));",
     "Zotero.debug(`run ${JSON.stringify(run)}`);",
     "dump(JSON .stringify(x));",
+    // anything not on the allowlist: whole objects with innocent names
+    "log(paper);",
+    "W.helpers.log(paper);",
+    "deps.log(suggestions);",
+    "Zotero.debug(suggestions);",
+    "Zotero.debug(`Tabellify: ${suggestions.length} ${answer}`);",
+    "log(item, 'x');",
+    "log(entry);",
+    "log(data);",
+    "log(json);",
+    "log(run);",
+    "Zotero.logError(e);",
+    "log('x' + paper.title);",
+    "log(`${counts.kept} ${String(paper)}`);",
+    "log(provider, paper);",
+    "log(counts[paper]);",
+    "log(`a` `b`);",
+    "Services.console.logMessage(msg);",
+    // a log function under another name (its calls would not be seen)
+    "const d = Zotero.debug; d(paper);",
+    "let warn = console.warn;",
+    "const L = { w: Zotero.debug };",
+    "this.out = Services.console.logStringMessage.bind(Services.console);",
+    "const w = dump;",
   ]) {
     assert.ok(findSecretLogs(code).length > 0, `not caught: ${code}`);
   }
@@ -248,13 +317,18 @@ test("AC10: self-test: safe log calls are not flagged", () => {
     "Zotero.debug(`Tabellify: AI request ${provider} ${status}`);",
     "this.log('Key saved');",
     "this.log(\"title and text are never logged\");",
-    "log(`AI: ${counts.keyed} papers, ${textLength} characters`);",
-    "log(message) { Zotero.debug(`Tabellify: ${message}`); }",
-    "Zotero.debug(`run ${run.id}: ${quotes.length} quotes`);",
+    "log(`AI: ${counts.kept} kept, ${counts.unverified} unverified`);",
+    "log(message) { return 1; }",
+    "Zotero.debug(`run: ${reason} ${detail} ${phase} ${code}`);",
     "log(`Tabellify: AI request ${provider} ${statusOrCode}`);",
+    "log('Tabellify: AI ' + provider + ' ' + 3);",
+    "log(\"it's \\\"fine\\\"\", 42);",
+    "log(`a \\` b`);",
+    "const d = Zotero.debug(`Tabellify: ${code}`);",
+    "Services.console.logMessage(`Tabellify: ${counts.kept}`);",
     "dump(\"Tabellify: started\\n\");",
     "Cu.reportError(\"Tabellify: could not save ai-runs.json\");",
-    "Services.console.logStringMessage(`Tabellify: ${count} suggestions`);",
+    "Services.console.logStringMessage(`Tabellify: ${counts.kept} suggestions`);",
     "log(`JSON.stringify is never used here`);",
     "const n = Math.log(x);",
   ]) {
