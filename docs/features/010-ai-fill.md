@@ -531,8 +531,9 @@ code it is about.
     `rate-limit`, `spend-limit`, `network`, `bad-output`, `cancelled`, and
     `TabellifyAiRuns.ERROR_REASONS` in `src/content/ai-runs-model.js` follows ADR-0024, so the
     run controller (T11) cannot store that paper's reason as it is. (`ai-client.js` has its own
-    `bad-request` / `bad-url` codes for a malformed request that was never sent; those are
-    programming errors, not paper reasons.) Options: (a) amend ADR-0024 §1: add `bad-request`
+    `invalid-request` / `bad-url` codes for a malformed request that was never sent;
+    `outcomeFromClient()` maps them to a run stop with reason `bad-request`, detail
+    `not-sent`, so they wait on this same decision.) Options: (a) amend ADR-0024 §1: add `bad-request`
     with a user message such as "The provider refused the request (for example an unknown
     model)"; (b) the controller stores it as `bad-output` (misleading: the model never
     answered); (c) store it as `network` (also misleading). *Recommended: (a).*
@@ -550,8 +551,8 @@ code it is about.
     has a minimum `max_output_tokens` (16 is believed to be the minimum; **UNVERIFIED**, see
     Q20) and Q21's thinking note. Options: (a) confirm these bodies; (b) use the cheapest
     curated model for the test instead of the chosen one (tests the key, not the model);
-    (c) a free endpoint (for example a model listing with `GET`, which `ai-client.js`
-    allows) instead of a paid request; its URL and behaviour are **UNVERIFIED** and would
+    (c) a free endpoint (for example a model listing with `GET`; `ai-client.js` allows
+    only `POST` since the 2026-12-02 fix round, so this would need a client change too) instead of a paid request; its URL and behaviour are **UNVERIFIED** and would
     need ADR-0021 / ADR-0023 §1 wording changes. *Recommended: (a)*: it checks the key and
     the chosen model ID in one step, at a cost of a fraction of a cent.
 25. **Key store: how long a session-only key lives, and how often the key is decrypted.**
