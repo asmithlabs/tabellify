@@ -11,7 +11,8 @@
  * So before anything is stored or shown, check() below:
  *   - keeps only suggestions whose tag is one of the run's codebook tags (P1);
  *   - looks for every quote in the paper text that was actually sent, after tidying both
- *     sides with normalizeQuote(), and marks it verified only if it is found (P1);
+ *     sides with normalizeQuote(), and marks it verified only if it is found on word
+ *     boundaries and has at least 3 letters or digits (P1);
  *   - corrects the page when the quote is found on another page;
  *   - refuses quotes over 1,000 characters (they are not cut) and huge answers (P5);
  *   - copies only the known fields into fresh objects, so keys such as "__proto__" or
@@ -42,8 +43,9 @@
  * @typedef {object} Suggestion  One checked suggestion (ADR-0024 §1, without `id`: the
  *   ai-runs model gives ids when it stores a paper's suggestions).
  * @property {string} tag  The run's tag name, exactly as in the codebook
- * @property {string} quote  The model's quote, trimmed, without zero-width characters or
- *   soft hyphens (at most 1,000 UTF-16 units)
+ * @property {string} quote  The model's quote, trimmed, without invisible format characters
+ *   (soft hyphen, zero-width space, bidi marks …; see STRIP_RE), at most 1,000 UTF-16 units.
+ *   ZWNJ and ZWJ (U+200C, U+200D) are kept: Persian and Indic text needs them to display right.
  * @property {number | null} pageIndex  0-based page; null when unknown
  * @property {boolean} pageChecked  true when the paper text had pages, so the page was
  *   checked (or corrected) by the quote search; false for a single block of text, where the
@@ -65,12 +67,14 @@
  * @property {number} kept  Suggestions returned (after merging duplicates)
  * @property {number} unknownTag  Dropped: tag not in the codebook
  * @property {number} invalid  Dropped: not an object, tag or quote not a string, empty quote,
- *   or a quote with a control or format character (FORBIDDEN_CHARS_RE)
+ *   or a quote with a control character or a bidi embedding, override or isolate
+ *   (FORBIDDEN_CHARS_RE)
  * @property {number} quoteTooLong  Dropped: quote over LIMITS.quoteChars
  * @property {number} duplicate  Merged into an earlier suggestion
  * @property {number} unverified  Kept, but the quote was not found
- * @property {number} tooShort  Kept, unverified: the normalised quote is shorter than
- *   LIMITS.quoteMinChars, so it was not looked for (not counted in `unverified`)
+ * @property {number} tooShort  Kept, unverified: the normalised quote has fewer than
+ *   LIMITS.quoteMinWordChars letters or digits, so it was not looked for (not counted in
+ *   `unverified`)
  * @property {number} notChecked  Kept, unverified: the search budget (LIMITS.searchWork) ran
  *   out, or the normalised text is over LIMITS.textChars (not counted in `unverified`)
  * @property {number} pageCorrected  Kept, quote found on another page than the model said
@@ -87,9 +91,12 @@ var TabellifyAiSuggestions = {
   /**
    * Limits (ADR-0024 §2–§3). Lengths are in UTF-16 units (as `String.length` counts them);
    * the answer size is in UTF-8 bytes, as it arrives over the network.
-   * `quoteMinChars`: a quote shorter than this (after normalising) is never VERIFIED. A
-   * quote such as "a" or "the" is found in almost any paper, so finding it proves nothing;
-   * such a quote is kept, unverified, and counted as `tooShort`.
+   * `quoteMinWordChars`: a quote with fewer letters or digits (\p{L}, \p{N}) than this, after
+   * normalising, is never VERIFIED. A quote such as "a", "to" or a row of dots is found in
+   * almost any paper, so finding it proves nothing; such a quote is kept, unverified, and
+   * counted as `tooShort`. Short real evidence such as "n = 120" or "p < 0.05" passes.
+   * `bulkAcceptMinChars`: "Accept all verified" leaves a verified quote shorter than this
+   * (normalised characters) pending, so the user looks at it before accepting it one by one.
    * `textChars`: most characters of paper text check() takes (twice the hard maximum of
    * characters per paper, ADR-0026 §2, so normalising cannot push sent text over it). More
    * is a programming error (bad-context); after normalising, more means nothing is searched.
@@ -104,7 +111,8 @@ var TabellifyAiSuggestions = {
     quoteChars: 1000,
     suggestionsPerPaper: 200,
     responseBytes: 1000000,
-    quoteMinChars: 15,
+    quoteMinWordChars: 3,
+    bulkAcceptMinChars: 15,
     textChars: 1200000,
     searchWork: 300000000,
   }),
@@ -160,8 +168,10 @@ var TabellifyAiSuggestions = {
    *    letters into normal ones, and so on.
    * 2. The ligatures ﬁ ﬂ ﬀ ﬃ ﬄ are expanded again explicitly (NFKC already does it; this
    *    keeps the rule visible and tested).
-   * 3. Soft hyphens (U+00AD, invisible "you may break here" marks) and zero-width
-   *    characters (U+200B–U+200D, U+2060, U+FEFF) are removed.
+   * 3. Every FORMAT character (Unicode category Cf: invisible marks such as the soft hyphen
+   *    U+00AD, zero-width characters U+200B–U+200D, U+2060, U+FEFF, and the bidi marks
+   *    U+200E, U+200F, U+061C) is removed. They change no letter a reader sees, and PDF
+   *    text extraction adds or drops them at random.
    * 4. Curly quotes fold to straight ones (‘ ’ ‚ ‛ ′ → ', “ ” „ ‟ → "), and dashes and
    *    hyphen variants (U+2010–U+2015, U+2212 minus) fold to "-".
    * 5. Hyphenation: a "-" between two letters, with or without spaces or a line break
@@ -182,7 +192,7 @@ var TabellifyAiSuggestions = {
     return text
       .normalize("NFKC")
       .replace(/[\uFB00-\uFB04]/g, (c) => this.LIGATURES[c])
-      .replace(/[\u00AD\u200B-\u200D\u2060\uFEFF]/g, "")
+      .replace(/\p{Cf}/gu, "")
       .replace(/[\u2018\u2019\u201A\u201B\u2032]/g, "'")
       .replace(/[\u201C\u201D\u201E\u201F]/g, '"')
       .replace(/[\u2010-\u2015\u2212]/g, "-")
@@ -191,16 +201,39 @@ var TabellifyAiSuggestions = {
       .trim();
   },
 
-  /** Zero-width characters and the soft hyphen: removed from a stored quote. */
-  INVISIBLE_RE: /[\u00AD\u200B-\u200D\u2060\uFEFF]/g,
+  /**
+   * Invisible format characters (\p{Cf}) removed from a stored quote: the soft hyphen,
+   * zero-width characters, the bidi MARKS U+200E, U+200F and U+061C (Hebrew and Arabic text
+   * often has them), invisible operators, tag characters, Arabic number signs … Not removed:
+   * ZWNJ and ZWJ (U+200C, U+200D), which Persian and Indic scripts need to display a word
+   * right (the normaliser still ignores them when it compares), and the bidi embeddings,
+   * overrides and isolates, which FORBIDDEN_CHARS_RE refuses.
+   * Global ("g") flag: String.replace() uses it to find every match.
+   */
+  STRIP_RE: /(?![\u200C\u200D\u202A-\u202E\u2066-\u2069])\p{Cf}/gu,
 
   /**
    * Characters a stored quote may not contain: control characters (\p{Cc}) other than tab,
-   * line feed and carriage return, and every format character (\p{Cf}: bidi marks,
-   * embeddings, overrides and isolates, invisible operators, tag characters …). Applied
-   * after INVISIBLE_RE has removed the harmless ones.
+   * line feed and carriage return, and the bidi embeddings, overrides and isolates
+   * (U+202A–U+202E, U+2066–U+2069). Those can make the text on screen read differently from
+   * the text stored (for example, reversed), so such a quote is refused, not cleaned.
    */
-  FORBIDDEN_CHARS_RE: /(?![\t\n\r])[\p{Cc}\p{Cf}]/u,
+  FORBIDDEN_CHARS_RE: /[\u202A-\u202E\u2066-\u2069]|(?![\t\n\r])\p{Cc}/u,
+
+  /** A letter or digit: what LIMITS.quoteMinWordChars counts. */
+  WORD_CHAR_RE: /[\p{L}\p{N}]/gu,
+
+  /**
+   * Scripts written without spaces between words (Chinese, Japanese, Thai, Lao, Khmer,
+   * Myanmar). Next to such a character a quote can start or end in the middle of a "word",
+   * so the word-boundary rule of containsWords() does not apply on that side.
+   * Script_Extensions (scx) rather than Script, so characters these scripts share, such as
+   * the Japanese long-vowel mark "ー" (U+30FC), count too.
+   */
+  NO_SPACE_SCRIPT_RE: /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Thai}\p{scx=Lao}\p{scx=Khmer}\p{scx=Myanmar}]/u,
+
+  /** A letter, digit or combining mark: a character inside a word. */
+  IN_WORD_RE: /[\p{L}\p{N}\p{M}]/u,
 
   /** Ligature characters and their letters (ADR-0024 §3.3). */
   LIGATURES: Object.freeze({ "\uFB00": "ff", "\uFB01": "fi", "\uFB02": "fl", "\uFB03": "ffi", "\uFB04": "ffl" }),
@@ -301,12 +334,12 @@ var TabellifyAiSuggestions = {
       if (tag === undefined) { counts.unknownTag++; continue; }
 
       // The stored quote is shown to the user, so invisible characters are handled first:
-      // zero-width characters and soft hyphens are removed (the normaliser ignores them on
-      // both sides anyway), and a quote with any other control or format character (C0/C1
-      // controls other than tab and line breaks, bidi marks and overrides such as U+202E,
-      // U+2066–U+2069, U+200E/F, U+061C, invisible "tag" characters …) is refused as
-      // invalid: such characters can make the text on screen differ from the text stored.
-      const quote = rawQuote.replace(this.INVISIBLE_RE, "").trim();
+      // invisible format characters (soft hyphens, zero-width characters, bidi marks such as
+      // U+200F, tag characters …) are removed (the normaliser ignores them on both sides
+      // anyway), and a quote with a control character (C0/C1 controls other than tab and line
+      // breaks) or a bidi embedding, override or isolate (U+202A–U+202E, U+2066–U+2069) is
+      // refused as invalid: those can make the text on screen differ from the text stored.
+      const quote = rawQuote.replace(this.STRIP_RE, "").trim();
       if (this.FORBIDDEN_CHARS_RE.test(quote)) { counts.invalid++; continue; }
 
       // 3.3: 1–1,000 characters; longer quotes are refused, not cut.
@@ -323,8 +356,8 @@ var TabellifyAiSuggestions = {
 
       let pageIndex = named;
       let verified = false;
-      if (normQuote.length < this.LIMITS.quoteMinChars) {
-        // Too short to prove anything: kept, never verified (so never bulk-accepted).
+      if (this.wordCharCount(normQuote) < this.LIMITS.quoteMinWordChars) {
+        // Too few letters or digits to prove anything: kept, never verified.
         counts.tooShort++;
       } else if (budget.exhausted) {
         // The search budget is used up: kept, unverified, the model's page kept.
@@ -436,11 +469,24 @@ var TabellifyAiSuggestions = {
   },
 
   /**
+   * How many letters and digits (code points) a text has.
+   * @param {string} text
+   * @returns {number}
+   */
+  wordCharCount(text) {
+    return text.match(this.WORD_CHAR_RE)?.length ?? 0;
+  },
+
+  /**
    * Whether `text` contains `quote` on WORD BOUNDARIES: where the quote starts with a letter,
    * digit or combining mark, the character before the match must not be one, and likewise
    * after the match where the quote ends with one. So "ate" is not found in "too late", and
    * "heat" is not found in "heated"; "heat index" is found in "(heat index)". Both texts are
    * normalised already.
+   * Exception: on a side where the neighbouring character of the text is from a script
+   * written without spaces (NO_SPACE_SCRIPT_RE: Chinese, Japanese, Thai …), there is no
+   * boundary to check, so that side is not checked: a quote from the middle of a Chinese
+   * sentence is found.
    *
    * With a `budget`, the work is counted (see LIMITS.searchWork): every character the search
    * moves over costs 1, every near match SEARCH_STEP_COST. When `budget.left` reaches 0 the
@@ -453,10 +499,9 @@ var TabellifyAiSuggestions = {
    */
   containsWords(text, quote, budget = null) {
     if (quote === "" || budget?.exhausted) return false;
-    const word = /[\p{L}\p{N}\p{M}]/u;
     // First and last CHARACTER (a code point: an emoji or a rare letter is two UTF-16 units).
-    const checkBefore = word.test(String.fromCodePoint(quote.codePointAt(0)));
-    const checkAfter = word.test([...quote.slice(-2)].pop());
+    const checkBefore = this.IN_WORD_RE.test(String.fromCodePoint(quote.codePointAt(0)));
+    const checkAfter = this.IN_WORD_RE.test([...quote.slice(-2)].pop());
     // Search for the quote's first SEARCH_ANCHOR characters, then compare the rest at each
     // hit. JavaScript engines search a short pattern in about linear time, but a long one
     // can take (text length × pattern length) steps on repetitive text; with a short anchor
@@ -482,12 +527,22 @@ var TabellifyAiSuggestions = {
         continue;
       }
       const end = at + quote.length;
-      const badBefore = checkBefore && at > 0 && /[\p{L}\p{N}\p{M}]$/u.test(text.slice(Math.max(0, at - 2), at));
-      const badAfter = !badBefore && checkAfter && end < text.length && /^[\p{L}\p{N}\p{M}]/u.test(text.slice(end, end + 2));
+      const badBefore = checkBefore && at > 0 && this.inWordNeighbour([...text.slice(Math.max(0, at - 2), at)].pop());
+      const badAfter = !badBefore && checkAfter && end < text.length && this.inWordNeighbour(String.fromCodePoint(text.codePointAt(end)));
       if (!badBefore && !badAfter) return true;
       if (budget) budget.left -= this.SEARCH_STEP_COST;
       from = at + 1;
     }
+  },
+
+  /**
+   * Whether a neighbouring character of a match breaks the word boundary: it is a letter,
+   * digit or combining mark of a script that puts spaces between words.
+   * @param {string} char  one code point
+   * @returns {boolean}
+   */
+  inWordNeighbour(char) {
+    return this.IN_WORD_RE.test(char) && !this.NO_SPACE_SCRIPT_RE.test(char);
   },
 
   /**
@@ -580,32 +635,47 @@ var TabellifyAiSuggestions = {
 
   /**
    * Numbers for the bulk buttons and their inline confirmation ("Accept 5 verified
-   * suggestions?").
+   * suggestions?"). `bulkAcceptable` is how many "Accept all verified" accepts (pending,
+   * verified and not short, see canBulkAccept()); the confirmation shows that number.
    * @param {{ suggestions: Suggestion[] }} paper
-   * @returns {{ pending: number, verifiedPending: number }}
+   * @returns {{ pending: number, verifiedPending: number, bulkAcceptable: number }}
    */
   pendingCounts(paper) {
     const list = this.paperSuggestions(paper);
     let pending = 0;
     let verifiedPending = 0;
+    let bulkAcceptable = 0;
     for (const s of list) {
       if (!this.isSuggestion(s) || s.decision !== "pending") continue;
       pending++;
       if (s.verified === true) verifiedPending++;
+      if (this.canBulkAccept(s)) bulkAcceptable++;
     }
-    return { pending, verifiedPending };
+    return { pending, verifiedPending, bulkAcceptable };
   },
 
   /**
-   * "Accept all verified in this paper" (spec Q10): every PENDING, VERIFIED suggestion is
-   * accepted. Unverified ones and already decided ones are left as they are.
+   * Whether "Accept all verified" accepts this suggestion: it can be accepted, and its quote
+   * has at least LIMITS.bulkAcceptMinChars normalised characters. A short verified quote
+   * ("n = 120") is real evidence but proves less, so it is accepted one by one only.
+   * @param {Suggestion} suggestion
+   */
+  canBulkAccept(suggestion) {
+    return this.canAccept(suggestion) && typeof suggestion.quote === "string" &&
+      this.normalizeQuote(suggestion.quote).length >= this.LIMITS.bulkAcceptMinChars;
+  },
+
+  /**
+   * "Accept all verified in this paper" (spec Q10): every PENDING, VERIFIED suggestion whose
+   * quote is not short (canBulkAccept()) is accepted. Unverified ones, short ones and
+   * already decided ones are left as they are.
    * @template {{ suggestions: Suggestion[] }} P
    * @param {P} paper
    * @param {string} now
    * @returns {{ ok: true, paper: P, changed: number } | { ok: false, error: string }}
    */
   acceptAllVerified(paper, now) {
-    return this.bulk(paper, now, (s) => this.canAccept(s), "accepted");
+    return this.bulk(paper, now, (s) => this.canBulkAccept(s), "accepted");
   },
 
   /**

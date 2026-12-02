@@ -302,7 +302,7 @@ test("every AI global and its nested constants are frozen", () => {
   const globals = { TabellifyAiProvider: P, TabellifyAiClient: Client, TabellifyAiSuggestions: S,
     TabellifyAiRuns: Runs, TabellifyAiRunsStore: Store };
   for (const [name, g] of Object.entries(globals)) isDeepFrozen(g, name);
-  assert.throws(() => { S.LIMITS.quoteMinChars = 1; }, { name: "TypeError" });
+  assert.throws(() => { S.LIMITS.quoteMinWordChars = 1; }, { name: "TypeError" });
   assert.throws(() => { Client.MAX_RESPONSE_BYTES = 1e12; }, { name: "TypeError" });
   assert.throws(() => { Client.isAllowedUrl = () => true; }, { name: "TypeError" });
   // Methods still work on the frozen objects (they only read `this`).
@@ -592,7 +592,7 @@ test("chain: 'Accept all verified in this paper' on a stored paper, persisted on
   const run = await runOnePaper("openai", openaiBody());
   let data = run.saved.data;
   const paper = Runs.findRun(data, run.runId).papers[0];
-  assert.deepEqual(plain(S.pendingCounts(paper)), { pending: 3, verifiedPending: 2 });
+  assert.deepEqual(plain(S.pendingCounts(paper)), { pending: 3, verifiedPending: 2, bulkAcceptable: 2 });
   const bulk = S.acceptAllVerified(paper, LATER);
   assert.equal(bulk.ok, true);
   assert.equal(bulk.changed, 2);

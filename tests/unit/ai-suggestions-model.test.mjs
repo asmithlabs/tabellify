@@ -205,26 +205,71 @@ test("check: a quote that spans two pages is looked for within one page only (un
   assert.equal(r.suggestions[0].verified, false);
 });
 
-test("check: a quote shorter than 15 normalised characters is kept but never verified (counted as tooShort)", () => {
-  assert.equal(A.LIMITS.quoteMinChars, 15);
-  const text = ["It was too late. a b c", "fourteen chars x"];
+test("check: a quote with fewer than 3 letters or digits is kept but never verified (counted as tooShort)", () => {
+  assert.equal(A.LIMITS.quoteMinWordChars, 3);
+  const text = ["It was too late. a b c ............... - - - - - - - - xy", "n = 120 patients"];
   const r = run([
     { tag: "Heat index", quote: "a", page: 1 },
-    { tag: "Heat index", quote: "ate", page: 1 },
-    { tag: "Heat index", quote: "fourteen chars", page: 2 }, // 14: found, but too short
-    { tag: "Temperature", quote: "  It  was too late.  ", page: 1 }, // 16 after normalising
+    { tag: "Heat index", quote: "...............", page: 1 }, // dot leaders: no letter or digit
+    { tag: "Heat index", quote: "- - - - - - - -", page: 1 },
+    { tag: "Heat index", quote: "xy", page: 2 }, // 2 letters, found on page 1, but too short
+    { tag: "Temperature", quote: "ate", page: 1 }, // 3 letters, but inside "late"
   ], text);
   const v = Object.fromEntries(r.suggestions.map((s) => [s.quote, s.verified]));
-  assert.deepEqual(v, { a: false, ate: false, "fourteen chars": false, "It  was too late.": true });
-  assert.equal(r.counts.tooShort, 3);
-  assert.equal(r.counts.unverified, 0, "too short is counted apart from not found");
+  assert.deepEqual(v, { a: false, "...............": false, "- - - - - - - -": false, xy: false, ate: false });
+  assert.equal(r.counts.tooShort, 4);
+  assert.equal(r.counts.unverified, 1, "too short is counted apart from not found");
   // The model's valid page is kept for a short quote.
-  assert.equal(r.suggestions[2].pageIndex, 1);
-  // Short quotes are never bulk-accepted.
-  const bulk = A.acceptAllVerified({ suggestions: r.suggestions }, NOW);
-  assert.equal(bulk.changed, 1);
+  assert.equal(r.suggestions[3].pageIndex, 1);
   // Same rule in whole-text mode.
   assert.equal(run([{ tag: "Heat index", quote: "ate", page: 1 }], text.join("\n")).suggestions[0].verified, false);
+  assert.equal(run([{ tag: "Heat index", quote: "...............", page: 1 }], text.join("\n")).counts.tooShort, 1);
+});
+
+test("check: short real evidence with 3 or more letters or digits is verified", () => {
+  const text = ["Of all patients (n = 120), the risk rose (p < 0.05) on hot days."];
+  const r = run([
+    { tag: "Heat index", quote: "n = 120", page: 1 },
+    { tag: "Temperature", quote: "p < 0.05", page: 1 },
+  ], text);
+  assert.deepEqual(plain(r.suggestions.map((s) => [s.quote, s.verified])), [["n = 120", true], ["p < 0.05", true]]);
+  assert.equal(r.counts.tooShort, 0);
+});
+
+test("Review (Q10): Accept all verified leaves a verified quote under 15 characters pending; one-by-one accept works", () => {
+  assert.equal(A.LIMITS.bulkAcceptMinChars, 15);
+  const text = ["Patients: n = 1200 in all. The heat index was computed daily."];
+  const r = run([
+    { tag: "Heat index", quote: "n = 1200 i", page: 1 }, // ends inside the word "in"
+    { tag: "Heat index", quote: "n = 1200 in", page: 1 }, // 11 characters, verified
+    { tag: "Temperature", quote: "The heat index was computed", page: 1 },
+  ], text);
+  const [, short, long] = r.suggestions;
+  assert.equal(r.suggestions[0].verified, false, "a quote ending inside a word");
+  assert.equal(short.verified, true);
+  assert.equal(long.verified, true);
+  const ten = run([{ tag: "Heat index", quote: "n = 1200 i", page: 1 }], ["n = 1200 i."]).suggestions[0];
+  assert.equal(ten.verified, true);
+  assert.equal(A.normalizeQuote(ten.quote).length, 10);
+  const paper = { suggestions: [ten, short, long] };
+  assert.deepEqual(plain(A.pendingCounts(paper)), { pending: 3, verifiedPending: 3, bulkAcceptable: 1 });
+  const bulk = A.acceptAllVerified(paper, NOW);
+  assert.equal(bulk.changed, 1);
+  assert.deepEqual(plain(bulk.paper.suggestions.map((s) => s.decision)), ["pending", "pending", "accepted"]);
+  assert.equal(A.canAccept(ten), true);
+  assert.equal(A.decide(ten, "accept", NOW).ok, true, "accepting a short verified quote one by one is allowed");
+});
+
+test("check: quotes from the middle of a Chinese or Japanese sentence are verified (no word boundaries there)", () => {
+  const zh = ["研究表明高温指数与住院率显著相关，尤其是在老年人中。"];
+  const ja = ["東京都の研究では熱中症による入院が増加したことが示された。"];
+  assert.equal(run([{ tag: "Heat index", quote: "高温指数与住院率", page: 1 }], zh).suggestions[0].verified, true);
+  assert.equal(run([{ tag: "Heat index", quote: "熱中症による入院が増加", page: 1 }], ja).suggestions[0].verified, true);
+  assert.equal(run([{ tag: "Heat index", quote: "熱中症による入院が増加", page: 1 }], ja.join("")).suggestions[0].verified, true);
+  // A Latin quote between Han characters is found as well.
+  assert.equal(run([{ tag: "Heat index", quote: "COVID-19", page: 1 }], ["使用COVID-19数据"]).suggestions[0].verified, true);
+  // The rule still holds next to Latin letters.
+  assert.equal(run([{ tag: "Heat index", quote: "ate in the evening", page: 1 }], ["too late in the evening"]).suggestions[0].verified, false);
 });
 
 test("check: a quote must match on word boundaries (not inside a longer word)", () => {
@@ -347,11 +392,11 @@ test("AC19: check drops empty quotes and entries of the wrong type", () => {
   assert.equal(r.counts.invalid, 9);
 });
 
-test("check: a quote with control, bidi or other format characters is refused as invalid", () => {
+test("check: a quote with a control character or a bidi embedding, override or isolate is refused as invalid", () => {
   const base = "The heat index was computed";
   const text = [base + " from daily data."];
-  for (const bad of ["\u202E", "\u202A", "\u202D", "\u2066", "\u2067", "\u2068", "\u2069", "\u200E", "\u200F",
-    "\u061C", "\u0000", "\u0007", "\u001B", "\u007F", "\u0085", "\u2062", "\u{E0041}"]) {
+  for (const bad of ["\u202A", "\u202B", "\u202C", "\u202D", "\u202E", "\u2066", "\u2067", "\u2068", "\u2069",
+    "\u0000", "\u0007", "\u001B", "\u007F", "\u0085"]) {
     const r = run([{ tag: "Heat index", quote: `The heat ${bad}index was computed`, page: 1 }], text);
     assert.equal(r.suggestions.length, 0, `U+${bad.codePointAt(0).toString(16)}`);
     assert.equal(r.counts.invalid, 1);
@@ -361,13 +406,30 @@ test("check: a quote with control, bidi or other format characters is refused as
   assert.equal(ws.suggestions[0].verified, true);
 });
 
-test("check: zero-width characters and soft hyphens are removed from the stored quote", () => {
+test("check: invisible format characters are removed from the stored quote; ZWNJ and ZWJ are kept", () => {
   const text = ["The heat index was computed from daily data."];
   const r = run([{ tag: "Heat index", quote: "\uFEFFThe heat\u200B in\u00ADdex\u2060 was\u200C com\u200Dputed", page: 1 }], text);
-  assert.equal(r.suggestions[0].quote, "The heat index was computed");
+  assert.equal(r.suggestions[0].quote, "The heat index was\u200C com\u200Dputed");
   assert.equal(r.suggestions[0].verified, true);
+  // Bidi marks, invisible operators, tag characters and Arabic number signs are removed, not refused.
+  for (const mark of ["\u200E", "\u200F", "\u061C", "\u2062", "\u{E0041}", "\u0600"]) {
+    const m = run([{ tag: "Heat index", quote: `The heat ${mark}index was computed`, page: 1 }], text);
+    assert.equal(m.counts.invalid, 0, `U+${mark.codePointAt(0).toString(16)}`);
+    assert.equal(m.suggestions[0].quote, "The heat index was computed");
+    assert.equal(m.suggestions[0].verified, true);
+  }
   // Only invisible characters: an empty quote.
   assert.equal(run([{ tag: "Heat index", quote: "\u200B\uFEFF", page: 1 }], text).counts.invalid, 1);
+});
+
+test("check: a Hebrew quote with a right-to-left mark (U+200F) is kept and verified", () => {
+  const text = ["\u05D4\u05DE\u05D7\u05E7\u05E8 \u05DE\u05E6\u05D0 \u05E2\u05DC\u05D9\u05D9\u05D4 \u05E9\u05DC 12%\u200F \u05D1\u05D0\u05E9\u05E4\u05D5\u05D6\u05D9\u05DD."];
+  const quote = "\u05DE\u05E6\u05D0 \u05E2\u05DC\u05D9\u05D9\u05D4 \u05E9\u05DC 12%\u200F \u05D1\u05D0\u05E9\u05E4\u05D5\u05D6\u05D9\u05DD";
+  const r = run([{ tag: "Hospitalization", quote, page: 1 }], text);
+  assert.equal(r.counts.invalid, 0);
+  assert.equal(r.suggestions.length, 1);
+  assert.equal(r.suggestions[0].verified, true);
+  assert.equal(r.suggestions[0].quote, quote.replace("\u200F", ""));
 });
 
 test("AC19: check merges exact duplicates (same tag, same normalised quote) into the first", () => {
@@ -635,9 +697,9 @@ function paperFixture() {
 }
 
 test("Review (Q10): pendingCounts gives the numbers for the bulk confirmations", () => {
-  assert.deepEqual(plain(A.pendingCounts(paperFixture())), { pending: 3, verifiedPending: 2 });
-  assert.deepEqual(plain(A.pendingCounts({ suggestions: [] })), { pending: 0, verifiedPending: 0 });
-  assert.deepEqual(plain(A.pendingCounts(null)), { pending: 0, verifiedPending: 0 });
+  assert.deepEqual(plain(A.pendingCounts(paperFixture())), { pending: 3, verifiedPending: 2, bulkAcceptable: 2 });
+  assert.deepEqual(plain(A.pendingCounts({ suggestions: [] })), { pending: 0, verifiedPending: 0, bulkAcceptable: 0 });
+  assert.deepEqual(plain(A.pendingCounts(null)), { pending: 0, verifiedPending: 0, bulkAcceptable: 0 });
 });
 
 test("Review (Q10): Accept all verified in this paper accepts only pending verified suggestions", () => {
