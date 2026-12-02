@@ -108,12 +108,11 @@ var TabellifyAiSuggestions = {
    * `textChars`: most characters of paper text check() takes (twice the hard maximum of
    * characters per paper, ADR-0026 §2, so normalising cannot push sent text over it). More
    * is a programming error (bad-context); after normalising, more means nothing is searched.
-   * `searchWork`: a budget for one check() call, in work units (each character scanned
-   * counts 1, each character of a quote compared at a hit SEARCH_COMPARE_COST, each near
-   * match SEARCH_STEP_COST; roughly one unit per nanosecond). It keeps a pathological answer (200 quotes that almost match a
-   * repetitive 600,000-character text) from freezing Zotero: once it is used up, the
-   * remaining suggestions are kept unverified and counted as `notChecked`. A normal paper
-   * uses a small part of it.
+   * `searchWork`: a budget for one check() call, in work units: roughly one character
+   * comparison each (see containsWords() for what is charged). It keeps a pathological
+   * answer (200 quotes that almost match a repetitive 600,000-character text) from freezing
+   * Zotero: once it is used up, the remaining suggestions are kept unverified and counted
+   * as `notChecked`. A long normal paper (100 pages, 200 quotes) uses well under it.
    */
   LIMITS: Object.freeze({
     quoteChars: 1000,
@@ -122,17 +121,20 @@ var TabellifyAiSuggestions = {
     quoteMinWordChars: 3,
     bulkAcceptMinChars: 15,
     textChars: 1200000,
-    searchWork: 300000000,
+    searchWork: 800000000,
   }),
 
   /**
-   * Work units charged for one near match: the quote's start was found but the whole quote
-   * is not there, or it is but not on a word boundary.
+   * Work units charged for every place the quote's start (its anchor) is found: the call
+   * that found it, and checking the rest of the quote and the word boundaries there.
    */
-  SEARCH_STEP_COST: 128,
+  SEARCH_STEP_COST: 1024,
 
-  /** Work units per character when a whole quote is compared at a hit. */
+  /** Work units per character of the quote compared where its anchor is found. */
   SEARCH_COMPARE_COST: 8,
+
+  /** Work units per character for counting the characters of a page (charCounts()). */
+  SEARCH_COUNT_COST: 16,
 
   /** Length of the start of a quote that is searched for first (see containsWords()). */
   SEARCH_ANCHOR: 32,
@@ -336,6 +338,9 @@ var TabellifyAiSuggestions = {
     // longer than the cap is not searched at all.
     const overCap = pages.reduce((n, p) => n + p.length, 0) > this.LIMITS.textChars;
     const budget = { left: overCap ? 0 : this.LIMITS.searchWork, exhausted: overCap };
+    // Character counts per page, made when a page is first searched (see containsWords()).
+    /** @type {Array<Map<number, number> | null>} */
+    const pageCounts = pages.map(() => null);
 
     const counts = { received: entries.length, kept: 0, unknownTag: 0, invalid: 0, quoteTooLong: 0, duplicate: 0, unverified: 0, tooShort: 0, notChecked: 0, pageCorrected: 0 };
     /** @type {Map<string, Suggestion>} */
@@ -388,13 +393,13 @@ var TabellifyAiSuggestions = {
       } else {
         let found = false;
         if (paged) {
-          const at = this.findPage(pages, normQuote, named, budget);
+          const at = this.findPage(pages, normQuote, named, budget, pageCounts);
           found = at !== null;
           if (found && named !== null && at !== named) counts.pageCorrected++;
           // Not found: keep the model's (valid) page so the user can look; it is unverified.
           if (found) pageIndex = at;
         } else {
-          found = this.containsWords(pages[0], normQuote, budget);
+          found = this.containsWords(pages[0], normQuote, budget, this.countsFor(pages, 0, pageCounts, budget));
         }
         if (found) checkState = paged ? "found" : "found-page-unchecked";
         // A search cut short by the budget is "not checked", not "not found".
@@ -478,22 +483,76 @@ var TabellifyAiSuggestions = {
    * page nearest to the named one (the earlier one on a tie), or the first page with the
    * quote when no page was named. null when no page has it. A quote is looked for within
    * one page only (spec "Text source and pages": quotes are checked per page).
+   * Pages are searched nearest first (named, named - 1, named + 1, named - 2 …), so the
+   * search stops at the first page that has the quote.
    * @param {string[]} pages  Normalised page texts
    * @param {string} normQuote
    * @param {number | null} named
    * @param {{ left: number, exhausted: boolean } | null} [budget]  see containsWords()
+   * @param {Array<Map<number, number> | null> | null} [counts]  per-page character counts,
+   *   filled as pages are searched (see countsFor())
    * @returns {number | null}
    */
-  findPage(pages, normQuote, named, budget = null) {
-    if (named !== null && this.containsWords(pages[named], normQuote, budget)) return named;
-    let best = null;
-    for (let i = 0; i < pages.length; i++) {
-      if (budget?.exhausted) return best;
-      if (i === named || !this.containsWords(pages[i], normQuote, budget)) continue;
-      if (named === null) return i;
-      if (best === null || Math.abs(i - named) < Math.abs(best - named)) best = i;
+  findPage(pages, normQuote, named, budget = null, counts = null) {
+    const has = (i) => this.containsWords(pages[i], normQuote, budget, this.countsFor(pages, i, counts, budget));
+    if (named === null) {
+      for (let i = 0; i < pages.length && !budget?.exhausted; i++) if (has(i)) return i;
+      return null;
     }
-    return best;
+    if (has(named)) return named;
+    for (let d = 1; d < pages.length && !budget?.exhausted; d++) {
+      if (named - d >= 0 && has(named - d)) return named - d;
+      if (named + d < pages.length && has(named + d)) return named + d;
+      if (named - d < 0 && named + d >= pages.length) break;
+    }
+    return null;
+  },
+
+  /**
+   * The character counts of page `i` (charCounts()), made on first use and kept in
+   * `counts`; their cost is charged to the budget. null without a budget (nothing to charge).
+   * @param {string[]} pages
+   * @param {number} i
+   * @param {Array<Map<number, number> | null> | null} counts
+   * @param {{ left: number, exhausted: boolean } | null} budget
+   * @returns {Map<number, number> | null}
+   */
+  countsFor(pages, i, counts, budget) {
+    if (!budget || !counts) return null;
+    if (counts[i] === null) {
+      counts[i] = this.charCounts(pages[i]);
+      this.charge(budget, pages[i].length * this.SEARCH_COUNT_COST);
+    }
+    return counts[i];
+  },
+
+  /**
+   * How often each UTF-16 unit occurs in a text (char code -> count).
+   * @param {string} text
+   * @returns {Map<number, number>}
+   */
+  charCounts(text) {
+    const counts = new Map();
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      counts.set(c, (counts.get(c) ?? 0) + 1);
+    }
+    return counts;
+  },
+
+  /**
+   * Take `units` from the budget; mark it exhausted when nothing is left.
+   * @param {{ left: number, exhausted: boolean }} budget
+   * @param {number} units
+   * @returns {boolean} true when the budget is used up
+   */
+  charge(budget, units) {
+    budget.left -= units;
+    if (budget.left <= 0) {
+      budget.left = 0;
+      budget.exhausted = true;
+    }
+    return budget.exhausted;
   },
 
   /**
@@ -516,41 +575,52 @@ var TabellifyAiSuggestions = {
    * boundary to check, so that side is not checked: a quote from the middle of a Chinese
    * sentence is found.
    *
-   * With a `budget`, the work is counted (see LIMITS.searchWork): every character the search
-   * moves over costs 1, every near match SEARCH_STEP_COST. When `budget.left` reaches 0 the
-   * search stops, `budget.exhausted` becomes true and false is returned ("not found within
-   * the budget"; the caller counts it as not checked).
+   * With a `budget`, the work is counted (see LIMITS.searchWork), and a search that would
+   * go over it is not done: `budget.exhausted` becomes true and false is returned ("not
+   * found within the budget"; the caller counts it as not checked). Charged:
+   *   - before searching, the most work the engine's search for the anchor can do in this
+   *     text: one unit per character, plus the anchor's length for every character of the
+   *     text equal to the anchor's FIRST or LAST character. (A built-in indexOf() compares
+   *     more than one character only where the text matches the pattern's first character,
+   *     for a simple search, or its last one, for a Boyer-Moore-Horspool search; either
+   *     way at most the anchor's length there.) So "aaa…" searched for "aaa…ab" or
+   *     "baa…aa" costs its real price, while normal text, where most characters are not
+   *     the anchor's first or last one, costs little;
+   *   - at every place the anchor is found: SEARCH_STEP_COST, plus SEARCH_COMPARE_COST per
+   *     character of the quote, for comparing the rest of the quote there.
    * @param {string} text
    * @param {string} quote
    * @param {{ left: number, exhausted: boolean } | null} [budget]
+   * @param {Map<number, number> | null} [counts]  charCounts(text), if already made
    * @returns {boolean}
    */
-  containsWords(text, quote, budget = null) {
+  containsWords(text, quote, budget = null, counts = null) {
     if (quote === "" || budget?.exhausted) return false;
     // First and last CHARACTER (a code point: an emoji or a rare letter is two UTF-16 units).
     const checkBefore = this.IN_WORD_RE.test(String.fromCodePoint(quote.codePointAt(0)));
     const checkAfter = this.IN_WORD_RE.test([...quote.slice(-2)].pop());
     // Search for the quote's first SEARCH_ANCHOR characters, then compare the rest at each
-    // hit. JavaScript engines search a short pattern in about linear time, but a long one
-    // can take (text length × pattern length) steps on repetitive text; with a short anchor
-    // every hit is a step of this loop, so the budget below sees the real work.
+    // hit. A JavaScript engine's search for a pattern can take up to (text length × pattern
+    // length) steps on repetitive text; a short anchor keeps that factor small, and every
+    // hit is a step of this loop, so the budget sees the real work.
     const anchor = quote.length > this.SEARCH_ANCHOR ? quote.slice(0, this.SEARCH_ANCHOR) : quote;
+    if (budget) {
+      const charCounts = counts ?? this.charCounts(text);
+      const first = anchor.charCodeAt(0);
+      const last = anchor.charCodeAt(anchor.length - 1);
+      const edges = (charCounts.get(first) ?? 0) + (last === first ? 0 : charCounts.get(last) ?? 0);
+      if (this.charge(budget, text.length + anchor.length * edges + (counts ? 0 : text.length * this.SEARCH_COUNT_COST))) {
+        return false;
+      }
+    }
     let from = 0;
     for (;;) {
       const at = text.indexOf(anchor, from);
-      if (budget) {
-        // Characters moved over by this indexOf, plus comparing the whole quote at a hit
-        // (comparing costs several times more per character than scanning).
-        budget.left -= (at === -1 ? text.length - from : at - from + quote.length * this.SEARCH_COMPARE_COST) + 1;
-        if (budget.left <= 0) {
-          budget.left = 0;
-          budget.exhausted = true;
-          return false;
-        }
-      }
       if (at === -1) return false;
-      if (anchor !== quote && !text.startsWith(quote, at)) {
-        if (budget) budget.left -= this.SEARCH_STEP_COST;
+      if (budget && this.charge(budget, this.SEARCH_STEP_COST + quote.length * this.SEARCH_COMPARE_COST)) return false;
+      // slice + === rather than startsWith(): engines compare two strings as one block of
+      // memory, which is many times faster on long quotes.
+      if (anchor !== quote && text.slice(at, at + quote.length) !== quote) {
         from = at + 1;
         continue;
       }
@@ -558,7 +628,6 @@ var TabellifyAiSuggestions = {
       const badBefore = checkBefore && at > 0 && this.inWordNeighbour([...text.slice(Math.max(0, at - 2), at)].pop());
       const badAfter = !badBefore && checkAfter && end < text.length && this.inWordNeighbour(String.fromCodePoint(text.codePointAt(end)));
       if (!badBefore && !badAfter) return true;
-      if (budget) budget.left -= this.SEARCH_STEP_COST;
       from = at + 1;
     }
   },

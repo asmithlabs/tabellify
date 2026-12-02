@@ -582,12 +582,37 @@ test("check: bounded work — 200 near-miss quotes on a repetitive 600,000-chara
       const r = A.check(JSON.stringify({ suggestions }), { tags: TAGS, text });
       const ms = Number(process.hrtime.bigint() - started) / 1e6;
       assert.equal(r.ok, true);
-      // Generous bound (a busy CI machine); without the budget these took 10-40 s.
-      assert.ok(ms < 5000, `variant ${n}: ${Math.round(ms)} ms`);
+      // Generous bound (a busy CI machine; about 150 ms here); without the budget these took 10-40 s.
+      assert.ok(ms < 1500, `variant ${n}: ${Math.round(ms)} ms`);
       assert.equal(r.suggestions.length, 200);
       assert.ok(r.suggestions.every((s) => s.verified === false));
       assert.equal(r.counts.unverified + r.counts.notChecked, 200);
       assert.ok(r.counts.notChecked > 0, `variant ${n}: the budget was used up`);
+    }
+  }
+});
+
+test("check: bounded work — anchors that almost match everywhere ('aa…ab', 'baa…a') finish well under a second", () => {
+  // Each scan of these is up to 32 comparisons per character inside the engine's indexOf
+  // (which comparison is slow depends on the engine's search method), so the budget must
+  // charge the anchor's length where the text matches its first or last character.
+  const page = "a".repeat(600000);
+  const fixtures = {
+    "aa…ab": (i) => "a".repeat(31) + "b" + i,
+    "baa…a": (i) => "b" + "a".repeat(31) + i,
+  };
+  for (const [name, quote] of Object.entries(fixtures)) {
+    const suggestions = Array.from({ length: 200 }, (_, i) => ({ tag: "Heat index", quote: quote(i), page: 1 }));
+    for (const text of [[page], page]) {
+      const started = process.hrtime.bigint();
+      const r = A.check(JSON.stringify({ suggestions }), { tags: TAGS, text });
+      const ms = Number(process.hrtime.bigint() - started) / 1e6;
+      assert.equal(r.ok, true);
+      assert.ok(ms < 500, `${name}: ${Math.round(ms)} ms`);
+      assert.equal(r.suggestions.length, 200);
+      assert.ok(r.suggestions.every((s) => s.verified === false));
+      assert.equal(r.counts.unverified + r.counts.notChecked, 200);
+      assert.ok(r.counts.notChecked > 0, `${name}: the budget was used up`);
     }
   }
 });
