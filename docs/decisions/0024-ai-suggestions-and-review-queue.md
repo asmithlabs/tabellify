@@ -5,6 +5,10 @@
 - **Deciders:** Antonio Smith (owner), Claude (architect, drafted)
 - **Amended:** Amendment 1 (2026-12-02, owner-approved): quote verification rules (§3.3,
   §4) and two `ai-runs.json` schema 1 additions (§1). See the section "Amendment 1" below.
+  Amendment 2 (2026-12-02, owner-approved): the stored quote is the paper's own text (§3.3),
+  the bulk-accept rule (replaces A1.1's 15-character rule), hyphens as word boundaries
+  (A1.1 rule 3), and the paper error `detail` field in `ai-runs.json` schema 1 (§1). See the
+  section "Amendment 2" below.
 - **Related:** ADR-0012 (Accepted: Tabellify's JSON files, write pattern, validation, limits),
   ADR-0018 (Accepted: saved tables; the same store pattern), ADR-0016 (codebook schema 2; not
   changed here), ADR-0021 (providers), ADR-0023 (what is sent), ADR-0025 (library writes, a
@@ -208,6 +212,7 @@ A suggestion that fails rule 2 or 3, or is not found, is shown but cannot be acc
   whatever its length.
 - **"Accept all verified in this paper" skips verified suggestions whose normalised quote
   is shorter than 15 characters**; they stay `pending` and must be accepted one by one.
+  *(Replaced by Amendment 2 §A2.2.)*
 
 ### A1.2 `ai-runs.json` schema 1 additions (changes §1)
 
@@ -218,7 +223,8 @@ A suggestion that fails rule 2 or 3, or is not found, is shown but cannot be acc
 know; ADR-0026 §4). It **stops the run**, because the next paper would fail the same way.
 The same reason is used when a request was **never sent** because Tabellify found it
 malformed before sending; the paper's `detail` (for example `not-sent`) tells the two cases
-apart.
+apart. *(Wording replaced by Amendment 2 §A2.4: `detail` is an optional field from a fixed
+list of codes.)*
 
 **(b) New per-suggestion field `checkState`.** One of:
 
@@ -264,6 +270,151 @@ Example suggestion with the new field:
 - **Follow-up:** spec 010 AC19 (updated wording); developer changes
   `src/content/ai-suggestions-model.js` and `src/content/ai-runs-model.js`
   (`ERROR_REASONS`, `checkState` validation); security-auditor re-checks the checker.
+
+## Amendment 2 (2026-12-02, owner-approved)
+
+The owner made four decisions on 2026-12-02 in the Claude Code session, after the final
+review of the Amendment 1 build, choosing the recommended option each time. The decision
+above and Amendment 1 stand, except where this section says it replaces a point.
+`schemaVersion` stays **1**, because no `ai-runs.json` exists yet on any computer.
+
+### A2.1 The stored and shown quote is the paper's own text (changes §3.3)
+
+**Rule.** Verification is unchanged: the model's quote and the sent text are normalised
+(§3.3, A1.1) and searched as before, with the A1.1 rules (and A2.3). **After a match**,
+Tabellify maps the match back to the **original text that was sent** for that page (or for
+the whole paper, when the text has no page breaks) and stores that **slice of the original
+characters** (not normalised) as the suggestion's `quote`. The model's own string is not
+stored for a verified suggestion and is never shown for one.
+
+- **Mapping.** Normalising changes lengths (a ligature `ﬁ` becomes two letters, a
+  line-break hyphen and the line break vanish, a run of spaces becomes one), so the checker
+  keeps, for each character of the normalised text, the position of the original character
+  it came from. The slice runs from the original position of the first matched character to
+  the end of the original character of the last matched one. (Teaching note: this is an
+  "offset map", an array where entry *i* says "normalised character *i* came from original
+  character *j*".)
+- **If the slice cannot be mapped** (for example the match starts or ends in the middle of
+  what was one original character, such as the `i` of an expanded `ﬁ`), the suggestion is
+  **`not-found`** (`verified: false`).
+- **Length.** The 1–1,000 character limit (§2, §3.3) still applies to the model's string
+  before the search, and **also applies to the stored slice**. A slice longer than 1,000
+  characters (possible, because the original text can hold extra spaces and line breaks) is
+  refused like any over-long quote (§2: refused, not cut): it is not stored and is counted
+  with the other invalid entries.
+- **Unverified suggestions** (`not-found`, `too-short`, `not-checked`) have no slice; they
+  keep the model's string, as before, so the user sees what the model claimed (§3).
+- **Duplicates** (§3.5) are still found by comparing normalised quotes.
+
+**Consequence.** What the user accepts is **word for word in the PDF's text** as Zotero
+extracted it. Example: the model writes `10⁵`, the paper's text has `105` (the extraction
+lost the superscript); the two match after NFKC normalisation, and the review queue shows
+**`105`**, because that is what the paper's text says. This also fixes the display of
+**merged compounds**: the normaliser turns `heat-related` (and `heat-` at a line end plus
+`related`) into `heatrelated` for comparison; the stored slice shows the paper's own
+`heat-related`, with its hyphen.
+
+**Open point (not decided; for the owner or the security-auditor).** Today the checker
+removes invisible format characters from a stored quote (except ZWNJ and ZWJ) and refuses a
+quote that contains bidi embeddings, overrides, isolates or other control characters
+(A1.1). Should the stored slice get the same treatment (invisible format characters
+removed; a slice containing a refused character → `not-found`)? *Recommended: yes*: it
+changes no visible letter and keeps A1.1's rule that what is shown on screen equals what is
+stored. Until decided, the developer applies the existing stored-quote cleaning to the slice
+and records the choice in the PR.
+
+### A2.2 Bulk accept (replaces A1.1 "Accepting", second bullet)
+
+"Accept all verified in this paper" accepts a suggestion only if **all** of these hold;
+every other suggestion stays `pending`:
+1. It is verified (`checkState` is `found` or `found-page-unchecked`).
+2. Its normalised quote contains **at least 10 letter-or-digit characters** (Unicode
+   `\p{L}` or `\p{N}`).
+3. Its normalised quote contains **at least 2 word tokens**. A word token is a maximal run
+   of letter, digit or combining-mark characters (`\p{L}`, `\p{N}`, `\p{M}`); a hyphen
+   separates tokens (A2.3), so `heat-related` is 2 tokens.
+4. It is **not mostly a web address, DOI or number**, that is, none of these is true of the
+   normalised quote:
+   - it contains `://`;
+   - it contains `doi.org` (letters compared without regard to case);
+   - it contains a DOI prefix, matching the regular expression `/\b10\.\d{4,}\//u`
+     (`10.` then at least four digits then `/`);
+   - digits (`\p{N}`) make up **more than half** of its letter-or-digit characters.
+
+Individual **Accept** is unchanged: any verified suggestion can be accepted one by one.
+
+Examples: `Heat index was computed from daily maximum temperature` passes; `n = 120` (4
+letters or digits) and `p < 0.001` are skipped; `https://doi.org/10.1000/xyz123` is
+skipped; `Table 2, 1995–2004, 12.4%` (5 letters, 13 digits) is skipped.
+
+**Consequence.** A sentence in a script written without spaces (Japanese, Chinese, Thai) is
+usually one word token, so it is never bulk-accepted; the user accepts it one by one.
+
+### A2.3 Hyphens are word boundaries (changes A1.1 rule 3)
+
+In the word-boundary check, a **hyphen** in the paper's text counts as a word boundary.
+This covers both:
+- a hyphen that stays in the normalised text (next to a digit, as in `COVID-19`); it is not
+  a letter or digit, so it was already a boundary; and
+- a hyphen that **normalisation removed** (§3.3 hyphenation step: `heat-related`,
+  `heat-` + line break + `related`, `hospital-\nization`). The checker remembers each
+  position where it removed such a hyphen and treats that position as a boundary.
+
+So `related mortality rose` is verified in the paper text `Heat-related mortality rose`,
+and `Heat` is verified at the start of it. A side effect: a quote that starts or ends at the
+seam of a word that was only split by end-of-line hyphenation (`hospital` in
+`hospital-\nization`) is also verified; that is accepted, because the hyphen is really in the
+paper's text and the stored slice (A2.1) shows it.
+
+### A2.4 Paper error `detail` in `ai-runs.json` schema 1 (replaces A1.2(a)'s last sentence)
+
+A paper with `status: "error"` may carry an optional field **`detail`**: one code from the
+fixed list below. It is **never text from the provider** (no error message, no body). The
+strict validation (§1, ADR-0012) **refuses any other value**, a `detail` that is not a
+string, and a `detail` on a paper whose status is not `error`.
+
+The list is exactly the `detail` values that `TabellifyAiProvider.nextStep()` in
+`src/content/ai-provider-model.js` produces for a paper error (read 2026-12-02), grouped by
+the `reason` they come with:
+
+| `reason` | Allowed `detail` codes | Meaning |
+|---|---|---|
+| `auth` | `auth` | The provider rejected the key (401/403) |
+| `rate-limit` | `retry-after-too-long`, `retries-exhausted` | The provider asked to wait too long, or the retries ran out |
+| `spend-limit` | `spend-limit` | Spend cap or usage limit reached |
+| `network` | `network`, `overloaded`, `server`, `timeout` | No answer, provider overloaded (529) or failing (5xx) after retries, or the 120 s timeout |
+| `bad-request` | `bad-request`, `not-sent`, `not-sent:bad-url`, `not-sent:invalid-request` | The provider refused the request (400 other than the spend-limit text, 404, or an unknown status); or Tabellify refused to send it (`not-sent…`, nothing left the computer) |
+| `bad-output` | `bad-output`, `cut-off`, `refused`, `too-large` | Unreadable answer, answer cut off at the output limit, the model refused, or the answer was over 1 MB |
+| `cancelled` | `cancelled` | The user pressed Cancel or closed the tab |
+
+Notes:
+- `http-400` / `http-404` are **not** in the list, because the code today gives both (and
+  any unknown status) the same detail `bad-request`. Telling them apart would be a code
+  change in `classifyHttpError()` plus a further amendment.
+- `estimate-exceeded` (from `earlyStop()`) is **not** a paper detail: the 50% early stop
+  happens between papers, so no paper is in error. How the run record shows that stop is
+  not decided here (open point for T11).
+- *Recommended, not decided:* the store also refuses a `detail` that belongs to a different
+  `reason` than the paper's (the table's rows). Owner to confirm.
+
+Example: `{ "itemKey": "EFGH6789", "attachmentKey": "PDFK2345", "status": "error",
+"reason": "bad-request", "detail": "not-sent:bad-url", "suggestions": [] }`.
+
+### A2.5 Consequences of this amendment
+- **Easier:** the user sees and accepts the paper's exact words, never the model's
+  rewording; bulk accept can no longer sweep in short fragments, addresses, DOIs or tables
+  of numbers; compound words split by a hyphen are found; stored errors say why, without
+  provider text.
+- **Harder:** the checker needs an offset map from normalised to original text (NFKC can
+  change several characters at once, so the map must be built per character or per
+  combining sequence, with unit tests for ligatures, superscripts and line-break hyphens);
+  more unit tests for the bulk rule and the `detail` validation.
+- **Riskier:** a real quote whose match cannot be mapped back now shows "Quote not found in
+  paper"; the user can still highlight it by hand (010c).
+- **Follow-up:** spec 010 AC19 and AC26 (updated wording); developer changes
+  `src/content/ai-suggestions-model.js` (slice, bulk rule, hyphen boundary) and
+  `src/content/ai-runs-model.js` (`detail` validation), with their unit tests;
+  security-auditor re-checks the checker and the store.
 
 ## Alternatives considered
 

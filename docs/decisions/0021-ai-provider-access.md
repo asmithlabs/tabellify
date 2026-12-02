@@ -105,6 +105,19 @@ Zotero/Mozilla rows are in `docs/zotero-api-notes.md` ("Feature 010 rows").
 9. **Static guard.** A new static test fails if `fetch(`, `XMLHttpRequest` or `Zotero.HTTP.`
    appears in any `src/` file other than `content/ai-client.js`, and if `ai-client.js`
    contains an `https://` URL other than the two base URLs.
+   *Note (2026-12-02, documents the guard as built in `tests/static/network-guard.test.mjs`;
+   no decision changed):* the guard also forbids, in every other `src/` file, the ways of
+   **opening a web page**: `window.open(` (and the same call on `win`, `globalThis`, `self`,
+   `top`, `parent`, `opener` or any `…Window` object), `launchURL` and `openURL` (for example
+   `Zotero.launchURL`), as well as `WebSocket`, `EventSource`, `sendBeacon`,
+   `Services.io.newChannel…` and `NetUtil.asyncFetch`; and it refuses any `http(s)://` address
+   in a `src/` file that is not on that file's URL allowlist. So a later feature that opens a
+   web page (for example an "Open help page" link to the provider's key page or to the
+   Tabellify wiki) needs a **reviewed allowlist entry** in that test (the file, the call and
+   the exact address), added in the same PR as the feature and checked by the
+   security-auditor. (Teaching note: opening a page in the user's browser also "sends data
+   off-device", because the browser requests that address; that is why the guard treats it
+   like `fetch`.)
 
 ## Amendment 1 (2026-12-02, owner-approved)
 

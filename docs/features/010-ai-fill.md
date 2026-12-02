@@ -173,8 +173,17 @@ Output captured to `build/debug-N.txt`).
   `not-found`), except next to Han, Hiragana, Katakana, Thai, Lao, Khmer or Myanmar
   characters, where the boundary check is skipped; sets `checkState` (`found`,
   `found-page-unchecked`, `not-found`, `too-short`, `not-checked`) with `verified` equal to
-  "`checkState` starts with `found`". "Accept all verified in this paper" skips verified
-  quotes shorter than 15 normalised characters, which can still be accepted one by one.
+  "`checkState` starts with `found`". Since ADR-0024 Amendment 2 (2026-12-02) it also:
+  stores, for a verified suggestion, the matched slice of the **original** sent text as
+  `quote` (model `10⁵`, paper `105` → stored `105`; paper `heat-related` → stored
+  `heat-related`, not `heatrelated`), marks a match that cannot be mapped back `not-found`,
+  and refuses a slice over 1,000 characters; treats a hyphen in the paper (also one removed
+  by normalisation) as a word boundary (`related mortality rose` is verified in "Heat-related
+  mortality rose"). "Accept all verified in this paper" accepts only verified quotes with at
+  least 10 letter-or-digit characters and at least 2 word tokens, and skips quotes that
+  contain `://` or `doi.org`, match `/\b10\.\d{4,}\//u`, or whose letter-or-digit characters
+  are more than half digits (ADR-0024 §A2.2; replaces the earlier 15-character rule); all
+  verified quotes can still be accepted one by one.
 - [ ] AC20 `[manual]` An unverified suggestion is labelled "Quote not found in paper" and its
   **Accept** button is disabled.
 - [ ] AC21 `[manual]` Accept / Reject / Undo decisions survive closing the tab and restarting
@@ -190,7 +199,10 @@ Output captured to `build/debug-N.txt`).
   (ADR-0023 §1): no item keys, IDs, paths, authors, notes, or the key.
 - [ ] AC26 `[auto]` Unit + static: `ai-runs.json` store follows ADR-0012/0024 (atomic write,
   `.bak`, revision check, strict validation, size limits; damaged or newer file never
-  overwritten); write-guard entry 5 is `content/ai-runs-store.js` "IOUtils write".
+  overwritten); write-guard entry 5 is `content/ai-runs-store.js` "IOUtils write". Since
+  ADR-0024 Amendment 2: an `error` paper's optional `detail` is accepted only if it is one of
+  the codes in ADR-0024 §A2.4; any other value, a non-string, or a `detail` on a non-error
+  paper is refused.
 - [ ] AC27 `[manual]` **No library writes:** RT-G2 (and its My Library variant RT-AI3b) give the
   same numbers before and after a full 010b test session.
 - [ ] AC28 `[manual]` A collection in a read-only group library can be run (dialog shows the
@@ -351,14 +363,14 @@ parallel (CLAUDE.md: parallel only for non-overlapping file scopes).
 | T3 | Pure provider model: Test-key requests, error classes, retry policy, constants + tests | developer | T2 | `src/content/ai-provider-model.js`, `tests/unit/ai-provider-model.test.mjs` |
 | T4 | Key store + write-guard pattern "Services.logins write" + tests (fake `Services`). **Note (2026-12-02):** the uninstall cleanup (`ADDON_UNINSTALL` hook calling `forgetAll()`, ADR-0022 §7) moved to the wiring task T6, because where the key store runs (workspace or bootstrap scope) is decided by RT-AI1 / RT-AI2 | developer | T3 | `src/content/ai-key-store.js`, `tests/unit/ai-key-store.test.mjs`, `tests/static/write-guard.test.mjs` |
 | T5 | Network client + network guard + secrets static test + tests (fake `fetch`) | developer | T3 | `src/content/ai-client.js`, `tests/unit/ai-client.test.mjs`, `tests/static/network-guard.test.mjs`, `tests/static/ai-secrets.test.mjs`, `tests/static/symmetry.test.mjs` |
-| T6 | AI settings UI (section, provider, model list, key field, Save / Test / Forget); wiring of `TabellifyAiClient` and `TabellifyAiKeyStore` with the real platform objects; uninstall hook (moved from T4) | developer | T4, T5, T2 | `src/content/workspace.xhtml`, `workspace.js`, `workspace.css`, `src/locale/en-US/tabellify.ftl`, `src/tabellify.js` (uninstall hook only) or `src/bootstrap.js` |
+| T6 | AI settings UI (section, provider, model list, key field, Save / Test / Forget); wiring of `TabellifyAiClient` and `TabellifyAiKeyStore` with the real platform objects; uninstall hook (moved from T4). **Note (2026-12-02, final review):** the AI wiring / controller code must live in a **new** `src/content/ai-*.js` file (for example `src/content/ai-controller.js`), not in `workspace.js`, `tabellify.js` or `bootstrap.js`: `tests/static/ai-secrets.test.mjs` scans every file that names an AI global (`TabellifyAiKeyStore`, `TabellifyAiClient`, `TabellifyAiProvider`) and allows only allowlisted names as log arguments, so those existing files (which log other values) would fail. Error logging from AI code passes only codes (`code`, `reason`, `detail`, `status` …); when timings are logged, add their names to `ALLOWED_LOG_NAMES` in that test (ADR-0023 §4 allows "counts, codes and timings"). The uninstall hook in `tabellify.js` / `bootstrap.js` should call into the new file rather than name an AI global itself, or pass the same scan | developer | T4, T5, T2 | `src/content/ai-controller.js` (new; name may differ, must match `ai-*.js`), `src/content/workspace.xhtml`, `workspace.js` (only loading and calling the new file), `workspace.css`, `src/locale/en-US/tabellify.ftl`, `src/tabellify.js` (uninstall hook only) or `src/bootstrap.js`, `tests/static/ai-secrets.test.mjs` (allowlist names only) |
 | T7 | Owner smoke test 010a (AC3–AC6, AC12); orchestrator greps the debug log for `sk-` and for any run of 40+ key-like characters | owner, orchestrator | T6 | `build/debug-N.txt` |
 | **010b** | | | | |
 | T8 | Pure suggestions model: normaliser, `check()`, decisions + tests | developer | T7 | `src/content/ai-suggestions-model.js`, `tests/unit/ai-suggestions-model.test.mjs` |
 | T9 | `ai-runs.json`: pure model + store + write-guard entry 5 + tests | developer | T8 | `src/content/ai-runs-model.js`, `src/content/ai-runs-store.js`, `tests/unit/ai-runs-model.test.mjs`, `tests/unit/ai-runs-store.test.mjs`, `tests/static/write-guard.test.mjs` |
 | T10 | Provider model: paper requests, structured-output parsing, estimate, run limits, system prompt + tests; curated model list and dated price table | developer | T8 | `src/content/ai-provider-model.js`, `tests/unit/ai-provider-model.test.mjs` |
-| T11 | Run controller in the workspace: paper/attachment/text reads, skip list, notice + run dialog, progress, Cancel, per-paper save | developer | T9, T10 | `src/content/workspace.js`, `workspace.xhtml`, `workspace.css`, `tabellify.ftl` |
-| T12 | Review queue UI + Show in PDF + hints editor | developer | T11 | same as T11 |
+| T11 | Run controller in the workspace: paper/attachment/text reads, skip list, notice + run dialog, progress, Cancel, per-paper save. **Notes (2026-12-02, final review):** (1) the run controller lives in the new `src/content/ai-*.js` file from T6, for the same `ai-secrets.test.mjs` reason; logging uses codes only. (2) `check()` can take about 1 second per paper in the worst case (long text, many quotes); run it off the main thread (a worker) or yield to the event loop between papers (for example `await` a zero-delay timer) so the Zotero window stays responsive. (Teaching note: the "main thread" also draws the window; long synchronous work there freezes it.) (3) Store an error paper's `detail` from `nextStep()` as is; it is always a code from ADR-0024 §A2.4. (4) Decide with the owner how a run stopped by `earlyStop()` (`estimate-exceeded`) is shown; it is not a paper error | developer | T9, T10 | `src/content/ai-controller.js` (from T6), `src/content/workspace.js`, `workspace.xhtml`, `workspace.css`, `tabellify.ftl` |
+| T12 | Review queue UI + Show in PDF + hints editor. **Note (2026-12-02, final review):** a `found-page-unchecked` suggestion can have `pageIndex: null` (the model gave no usable page); its label then has **no page number** ("page not checked"; final wording in `tabellify.ftl`). What **Show in PDF** does for such a suggestion (for example open the PDF without a location) is decided in T12 together with the `Zotero.Reader.open` `location` check | developer | T11 | same as T11 |
 | T13 | Table "AI" marker + CSV option + tests | developer | T12 | `src/content/workspace.js`, `src/content/csv-model.js`, `workspace.css`, `tabellify.ftl`, `tests/unit/csv-model.test.mjs` |
 | T14 | Owner smoke test 010b (AC14–AC18, AC20–AC22, AC27–AC29) with a small test collection and a key with a low spend limit | owner | T13 | `build/debug-N.txt` |
 | **010c** | | | | |
@@ -389,9 +401,9 @@ pass did not run `npm test`.)
 | T3 | Test-key requests, error classes, retry policy, constants | `src/content/ai-provider-model.js` (`buildTestKeyRequest`, `classifyTestKey`, `classify`, `nextStep`), `tests/unit/ai-provider-model.test.mjs` |
 | T4 (without the uninstall hook) | Key store; write-guard pattern "Services.logins write" | `src/content/ai-key-store.js` (`TabellifyAiKeyStore.create({ logins, LoginInfo, osKeyStore })`: `setKey`, `getKey`, `hasKey`, `forgetKey`, `forgetAll`, `clearMemory`), `tests/unit/ai-key-store.test.mjs`, `tests/static/write-guard.test.mjs` |
 | T5 | Network client, network guard, secrets static test, symmetry test | `src/content/ai-client.js` (`TabellifyAiClient.create({ fetch, AbortController, setTimeout, clearTimeout, TextDecoder, unloadTarget, log })`: `send`, `cancel`, `dispose`), `tests/unit/ai-client.test.mjs`, `tests/static/network-guard.test.mjs`, `tests/static/ai-secrets.test.mjs`, `tests/static/symmetry.test.mjs` |
-| T8 | Quote normaliser, `check()`, review decisions | `src/content/ai-suggestions-model.js` (`normalizeQuote`, `check`, `decide`, `acceptAllVerified`, `rejectAllRemaining`), `tests/unit/ai-suggestions-model.test.mjs` |
-| T9 | `ai-runs.json` pure model and store, write-guard entry 5 | `src/content/ai-runs-model.js`, `src/content/ai-runs-store.js`, `tests/unit/ai-runs-model.test.mjs`, `tests/unit/ai-runs-store.test.mjs`, `tests/static/write-guard.test.mjs` |
-| T10 | Paper requests, structured-output parsing, estimate, run limits, system prompt, curated model list and dated price table (Anthropic only, see Q20) | `src/content/ai-provider-model.js` (`buildPaperRequest`, `parseResponse`, `estimate`, `planRun`, `SYSTEM_PROMPT`, `CURATED_MODELS`, `PRICING`), `tests/unit/ai-provider-model.test.mjs` |
+| T8 | Quote normaliser, `check()`, review decisions; ADR-0024 Amendment 1 rules (3 letters or digits, word boundaries, directional marks, invalid control characters, `checkState`, 15-character bulk rule) | `src/content/ai-suggestions-model.js` (`normalizeQuote`, `check`, `decide`, `acceptAllVerified`, `rejectAllRemaining`), `tests/unit/ai-suggestions-model.test.mjs` |
+| T9 | `ai-runs.json` pure model and store, write-guard entry 5; Amendment 1 schema additions (`bad-request`, `checkState` stored and validated) | `src/content/ai-runs-model.js`, `src/content/ai-runs-store.js`, `tests/unit/ai-runs-model.test.mjs`, `tests/unit/ai-runs-store.test.mjs`, `tests/static/write-guard.test.mjs` |
+| T10 | Paper requests, structured-output parsing, estimate, run limits, system prompt, curated model list and dated price table (Anthropic only, see Q20); ADR-0026 / ADR-0021 Amendment 1 (`output_config.effort: "low"`, output tokens 8,000) | `src/content/ai-provider-model.js` (`buildPaperRequest`, `parseResponse`, `estimate`, `planRun`, `SYSTEM_PROMPT`, `CURATED_MODELS`, `PRICING`), `tests/unit/ai-provider-model.test.mjs` |
 | T13 (pure part) | CSV option "Include accepted AI suggestions" (cells written as `AI`) | `src/content/csv-model.js` (`AI_CELL`, `aiTagsFor`, options `includeAi` / `aiCells`), `tests/unit/csv-model.test.mjs` |
 
 **Not built, and why**
@@ -412,7 +424,7 @@ Accepted):
   at least 3 letters or digits, word-boundary match (skipped next to scripts written
   without spaces), directional marks removed, bidi embeddings / overrides / isolates and
   other control characters invalid; bulk accept skips verified quotes under 15 normalised
-  characters. AC19 updated.
+  characters (bulk rule replaced by Amendment 2 §A2.2, below). AC19 updated.
 - **Q21** → ADR-0026 Amendment 1 and ADR-0021 Amendment 1 §A1.2: Anthropic paper requests
   send `output_config.effort: "low"`; default output tokens per request 8,000 (hard maximum
   8,000).
@@ -420,12 +432,30 @@ Accepted):
   reason `bad-request`; `schemaVersion` stays 1.
 - **Q24** → ADR-0021 Amendment 1 §A1.1: Test-key bodies confirmed as built.
 
-**Code changes these decisions need** (developer; not yet reflected in the "Built" table
-above): `src/content/ai-suggestions-model.js` (verification rules, `checkState`, bulk-accept
-length rule), `src/content/ai-runs-model.js` (`ERROR_REASONS` with `bad-request`,
-`checkState` stored and validated), `src/content/ai-provider-model.js`
-(`buildPaperRequest()` effort field, `DEFAULT_LIMITS.outputTokensPerRequest` 8,000), and
-their unit tests. Still open: Q20 and Q25.
+**Amendment 1 is implemented** (commits `f1e2df2`..`5e824bf` on this branch): the code
+changes above are in `src/content/ai-suggestions-model.js`, `src/content/ai-runs-model.js`,
+`src/content/ai-provider-model.js` and their unit tests (see the T8–T10 rows of "Built").
+
+**Owner decisions 2026-12-02, second round** (after the final review; the recommended option
+each time), recorded as **ADR-0024 Amendment 2**. Status: **being implemented** (developer,
+same branch; not yet in "Built"):
+- **Stored quote = the paper's own text** (§A2.1): after a normalised match, the matched
+  slice of the original sent text is stored and shown, not the model's string; a slice that
+  cannot be mapped back → `not-found`; the 1–1,000 limit applies to the slice. Also fixes
+  the display of merged compounds (`heat-related`).
+- **Bulk accept** (§A2.2): only verified quotes with at least 10 letters or digits and at
+  least 2 word tokens; skips web addresses, DOIs and mostly-digit quotes. Replaces
+  Amendment 1's 15-character rule. Individual Accept unchanged.
+- **Hyphens are word boundaries** (§A2.3), including line-break hyphens removed by
+  normalisation.
+- **Paper error `detail`** (§A2.4): optional, one code from a fixed list taken from
+  `nextStep()`; the store refuses any other value; never provider text.
+
+Code these need: `src/content/ai-suggestions-model.js` (offset map and slice, bulk rule,
+hyphen boundary), `src/content/ai-runs-model.js` (`detail` validation), and their unit tests;
+AC19 and AC26 are updated. Still open: Q20 and Q25, and the open points in ADR-0024 §A2.1
+(cleaning of the stored slice) and §A2.4 (`detail` paired with its `reason`; how an
+`estimate-exceeded` stop is shown).
 
 ## Open questions
 Each has options and a recommendation. The ADRs repeat the ones they decide.
@@ -563,7 +593,8 @@ code it is about.
 23. **Decided (owner, 2026-12-02): option (a).** `bad-request` ("The provider refused the
     request, for example an unknown model ID") added to the paper error reasons, also used
     for a malformed request that was never sent (the detail, e.g. `not-sent`, tells them
-    apart). Recorded in ADR-0024 Amendment 1 §A1.2(a). Original question:
+    apart). Recorded in ADR-0024 Amendment 1 §A1.2(a); the `detail` field and its fixed list
+    of codes are defined in ADR-0024 Amendment 2 §A2.4. Original question:
     **Paper error reason `bad-request` is not in ADR-0024.** `classifyHttpError()` in
     `src/content/ai-provider-model.js` returns `bad-request` for a 400 (other than Anthropic's
     spend-limit text), a 404, and any other status it does not know; `nextStep()` turns it

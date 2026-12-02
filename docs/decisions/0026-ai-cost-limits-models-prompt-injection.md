@@ -63,7 +63,7 @@ Provider facts (checked 2026-11-18):
 | Pages per paper (longer papers skipped, reason shown) | 60 | 100 |
 | Characters of text per paper | 400,000 | 600,000 |
 | Estimated input tokens per run (high end, §3) | 1,000,000 | 3,000,000 |
-| Output tokens per request (`max_tokens` / `max_output_tokens`) | 4,000 | 8,000 |
+| Output tokens per request (`max_tokens` / `max_output_tokens`) | 4,000 (8,000 since Amendment 1) | 8,000 |
 | Response body size read | 1 MB | 1 MB |
 A run over a limit cannot start; the dialog says which limit and how to reduce the run
 (fewer papers, skip long papers).
