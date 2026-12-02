@@ -797,6 +797,22 @@ test("Review: a bulk action keeps an own __proto__ key as a key, not as the prot
 // Purity
 // ---------------------------------------------------------------------------------------
 
+test("the global is frozen; its patterns are fresh on every read, so compile() elsewhere cannot change them", () => {
+  assert.ok(Object.isFrozen(A));
+  for (const k of ["LIMITS", "LIGATURES", "DECISIONS", "CHECK_STATES"]) assert.ok(Object.isFrozen(A[k]), k);
+  for (const k of ["ISO_DATE_PATTERN", "STRIP_RE", "FORBIDDEN_CHARS_RE", "WORD_CHAR_RE", "NO_SPACE_SCRIPT_RE", "IN_WORD_RE"]) {
+    const d = Object.getOwnPropertyDescriptor(A, k);
+    assert.equal(typeof d.get, "function", k);
+    assert.equal(d.configurable, false, `${k} can be redefined`);
+    const re = A[k];
+    re.compile("");
+    assert.notEqual(A[k].source, "(?:)", `${k} changed by compile()`);
+  }
+  // Still in force after the compile() calls above.
+  assert.equal(run([{ tag: "Heat index", quote: "\u202Eheat index", page: 1 }], ["heat index"]).counts.invalid, 1);
+  assert.equal(run([{ tag: "Heat index", quote: "ate in the evening", page: 1 }], ["too late in the evening"]).suggestions[0].verified, false);
+});
+
 test("ai-suggestions-model.js is pure (no Zotero, DOM, file, network, Services, ChromeUtils or clock)", () => {
   const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   assert.match(code, /var TabellifyAiSuggestions\b/, "model not found (check is vacuous)");

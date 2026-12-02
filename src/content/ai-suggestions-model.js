@@ -169,7 +169,9 @@ var TabellifyAiSuggestions = {
    * rule as TabellifyAiRuns.ISO_DATE_PATTERN, so a time decide() takes is one ai-runs.json
    * stores (tests/unit/ai-pipeline.test.mjs checks both agree).
    */
-  ISO_DATE_PATTERN: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/,
+  get ISO_DATE_PATTERN() {
+    return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+  },
 
   /** Every CheckState, in the order of the CheckState typedef above. */
   CHECK_STATES: Object.freeze(["found", "found-page-unchecked", "not-found", "too-short", "not-checked"]),
@@ -177,6 +179,12 @@ var TabellifyAiSuggestions = {
   // ---------------------------------------------------------------------------------------
   // Normaliser
   // ---------------------------------------------------------------------------------------
+  //
+  // The pattern constants of this file (ISO_DATE_PATTERN above, the *_RE below) are GETTERS
+  // that return a new RegExp on every read: a regular expression literal inside a function
+  // makes a fresh object each time it runs. So no other script can change the pattern this
+  // file uses (RegExp.prototype.compile() changes a RegExp in place, and freezing does not
+  // stop it), and a "g" pattern's search position (lastIndex) is never shared between calls.
 
   /**
    * Tidy a text so that a quote and the paper text compare equal when they differ only in
@@ -230,7 +238,9 @@ var TabellifyAiSuggestions = {
    * overrides and isolates, which FORBIDDEN_CHARS_RE refuses.
    * Global ("g") flag: String.replace() uses it to find every match.
    */
-  STRIP_RE: /(?![\u200C\u200D\u202A-\u202E\u2066-\u2069])\p{Cf}/gu,
+  get STRIP_RE() {
+    return /(?![\u200C\u200D\u202A-\u202E\u2066-\u2069])\p{Cf}/gu;
+  },
 
   /**
    * Characters a stored quote may not contain: control characters (\p{Cc}) other than tab,
@@ -238,10 +248,14 @@ var TabellifyAiSuggestions = {
    * (U+202A–U+202E, U+2066–U+2069). Those can make the text on screen read differently from
    * the text stored (for example, reversed), so such a quote is refused, not cleaned.
    */
-  FORBIDDEN_CHARS_RE: /[\u202A-\u202E\u2066-\u2069]|(?![\t\n\r])\p{Cc}/u,
+  get FORBIDDEN_CHARS_RE() {
+    return /[\u202A-\u202E\u2066-\u2069]|(?![\t\n\r])\p{Cc}/u;
+  },
 
   /** A letter or digit: what LIMITS.quoteMinWordChars counts. */
-  WORD_CHAR_RE: /[\p{L}\p{N}]/gu,
+  get WORD_CHAR_RE() {
+    return /[\p{L}\p{N}]/gu;
+  },
 
   /**
    * Scripts written without spaces between words (Chinese, Japanese, Thai, Lao, Khmer,
@@ -250,10 +264,14 @@ var TabellifyAiSuggestions = {
    * Script_Extensions (scx) rather than Script, so characters these scripts share, such as
    * the Japanese long-vowel mark "ー" (U+30FC), count too.
    */
-  NO_SPACE_SCRIPT_RE: /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Thai}\p{scx=Lao}\p{scx=Khmer}\p{scx=Myanmar}]/u,
+  get NO_SPACE_SCRIPT_RE() {
+    return /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Thai}\p{scx=Lao}\p{scx=Khmer}\p{scx=Myanmar}]/u;
+  },
 
   /** A letter, digit or combining mark: a character inside a word. */
-  IN_WORD_RE: /[\p{L}\p{N}\p{M}]/u,
+  get IN_WORD_RE() {
+    return /[\p{L}\p{N}\p{M}]/u;
+  },
 
   /** Ligature characters and their letters (ADR-0024 §3.3). */
   LIGATURES: Object.freeze({ "\uFB00": "ff", "\uFB01": "fi", "\uFB02": "fl", "\uFB03": "ffi", "\uFB04": "ffl" }),
@@ -836,6 +854,6 @@ var TabellifyAiSuggestions = {
 
 // Frozen (shallow, plus the nested constant objects above): no other script can change these
 // rules or constants at runtime, by mistake or on purpose. Methods still work, since they
-// only read `this`. (RegExp constants are not frozen: a regular expression keeps its search
-// position in `lastIndex`, which must stay writable.)
+// only read `this`. The patterns are getters that make a new RegExp on every read (see the
+// note at "Normaliser"), so nothing outside can change the ones this file uses.
 Object.freeze(TabellifyAiSuggestions);

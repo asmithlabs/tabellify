@@ -83,20 +83,36 @@ var TabellifyAiRuns = {
   ERR_BAD_TIME: "bad-time",
   ERR_INVALID: "invalid",
 
+  // The patterns below are GETTERS that return a new RegExp on every read: a regular
+  // expression literal inside a function makes a fresh object each time it runs. So no other
+  // script can change the pattern this file uses (RegExp.prototype.compile() changes a
+  // RegExp in place, and freezing does not stop it: compile() replaces the pattern before it
+  // fails on the frozen lastIndex). `this.KEY_PATTERN.test(x)` reads as before.
+
   /** Run IDs: "r" and a positive whole number without leading zeros ("r1", "r12"). */
-  RUN_ID_PATTERN: /^r[1-9][0-9]*$/,
+  get RUN_ID_PATTERN() {
+    return /^r[1-9][0-9]*$/;
+  },
 
   /** Suggestion IDs: "s" and a positive whole number ("s7"). Shares nextId with runs. */
-  SUGGESTION_ID_PATTERN: /^s[1-9][0-9]*$/,
+  get SUGGESTION_ID_PATTERN() {
+    return /^s[1-9][0-9]*$/;
+  },
 
   /** Collection keys: "<libraryID>/<collection key>", the shape layout.json uses. */
-  COLLECTION_KEY_PATTERN: /^[0-9]+\/[A-Za-z0-9]+$/,
+  get COLLECTION_KEY_PATTERN() {
+    return /^[0-9]+\/[A-Za-z0-9]+$/;
+  },
 
   /** Item, attachment and annotation keys (Zotero's keys have 8 characters). */
-  KEY_PATTERN: /^[A-Za-z0-9]{1,32}$/,
+  get KEY_PATTERN() {
+    return /^[A-Za-z0-9]{1,32}$/;
+  },
 
   /** Model IDs, exactly the rule for a typed "Other model ID…" (ADR-0026 §1). */
-  MODEL_PATTERN: /^[A-Za-z0-9._:-]{1,100}$/,
+  get MODEL_PATTERN() {
+    return /^[A-Za-z0-9._:-]{1,100}$/;
+  },
 
   /** The providers of ADR-0021 §1. */
   PROVIDERS: Object.freeze(["anthropic", "openai"]),
@@ -125,7 +141,9 @@ var TabellifyAiRuns = {
    * The shape Date.prototype.toISOString() writes: "2026-12-01T10:02:00.000Z" (UTC).
    * Checked as well as Date.parse, because Date.parse alone also reads loose text.
    */
-  ISO_DATE_PATTERN: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/,
+  get ISO_DATE_PATTERN() {
+    return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+  },
 
   // ---------------------------------------------------------------------------------------
   // Small helpers
@@ -706,8 +724,8 @@ var TabellifyAiRuns = {
 
 // Frozen (shallow, plus the nested constant objects above): no other script can change these
 // rules or constants at runtime, by mistake or on purpose. Methods still work, since they
-// only read `this`. (RegExp constants are not frozen: a regular expression keeps its search
-// position in `lastIndex`, which must stay writable.)
+// only read `this`. The patterns are getters that make a new RegExp on every read (see
+// RUN_ID_PATTERN), so nothing outside can change the ones this file uses.
 Object.freeze(TabellifyAiRuns);
 
 /**

@@ -295,6 +295,7 @@ async function runOnePaper(provider, replyBody, { data, runId } = startedRun(pro
 
 test("every AI global and its nested constants are frozen", () => {
   const isDeepFrozen = (v, path) => {
+    // Pattern getters return a new RegExp on each read (checked below), not a constant.
     if (v === null || typeof v !== "object" || Object.prototype.toString.call(v) === "[object RegExp]") return;
     assert.ok(Object.isFrozen(v), `${path} is not frozen`);
     for (const [k, child] of Object.entries(v)) isDeepFrozen(child, `${path}.${k}`);
@@ -307,6 +308,33 @@ test("every AI global and its nested constants are frozen", () => {
   assert.throws(() => { Client.isAllowedUrl = () => true; }, { name: "TypeError" });
   // Methods still work on the frozen objects (they only read `this`).
   assert.equal(S.normalizeQuote("a  b"), "a b");
+  // Every pattern constant is a getter that returns a NEW RegExp on each read, so
+  // RegExp.prototype.compile() on what a caller gets cannot change what the module uses.
+  // (Freezing a RegExp would not be enough: compile() replaces the pattern before it fails
+  // on the frozen lastIndex.)
+  const patternNames = (obj) => Object.entries(Object.getOwnPropertyDescriptors(obj))
+    .filter(([, d]) => typeof d.get === "function").map(([k]) => k);
+  const holders = { P, S, Runs };
+  const patterns = Object.entries(holders).flatMap(([h, obj]) => patternNames(obj).map((k) => [h, k]));
+  assert.ok(patterns.length >= 13, `${patterns.length} patterns (check is vacuous?)`);
+  for (const [h, k] of patterns) {
+    const obj = holders[h];
+    const first = obj[k];
+    assert.equal(Object.prototype.toString.call(first), "[object RegExp]", `${h}.${k}`);
+    assert.notEqual(obj[k], first, `${h}.${k} is a shared object`);
+    const source = first.source;
+    first.compile("changed");
+    assert.equal(obj[k].source, source, `${h}.${k} changed by compile()`);
+    assert.throws(() => { obj[k] = /x/; }, { name: "TypeError" }, `${h}.${k} replaced`);
+  }
+  // The modules still use their own, unchanged patterns.
+  assert.equal(P.isValidModelId("claude-sonnet-5-5"), true);
+  assert.equal(P.isValidModelId("bad id"), false);
+  assert.equal(Runs.isDate(NOW), true);
+  assert.equal(S.wordCharCount("n = 120"), 4);
+  assert.equal(S.isIsoTime(NOW), true);
+  assert.equal(S.check(JSON.stringify({ suggestions: [{ tag: "Heat index", quote: "Heat\u200F index", page: 1 }] }),
+    { tags: TAGS, text: ["Heat index"] }).suggestions[0].quote, "Heat index");
 });
 
 test("contract: providers are the same in the provider model, the client and the runs model", () => {

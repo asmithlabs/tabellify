@@ -944,7 +944,11 @@ var TabellifyAiProvider = (() => {
     PROVIDERS,
     ENDPOINTS,
     ANTHROPIC_VERSION,
-    MODEL_ID_RE,
+    // A COPY on every read: the pattern isValidModelId() uses stays private to this closure,
+    // so RegExp.prototype.compile() on what a caller gets cannot change it.
+    get MODEL_ID_RE() {
+      return new RegExp(MODEL_ID_RE);
+    },
     CURATED_MODELS,
     PRICING,
     DEFAULT_LIMITS,
