@@ -52,14 +52,15 @@ src/
 names `src/modules/` for pure logic; the established practice since F004 is to keep these
 files beside the page that loads them, as classic scripts that each define one global
 (`TabellifyCodebook`, `TabellifyTagScript`, `TabellifyScriptSuggest`, `TabellifyTagMonitor`,
-`TabellifyTableLayout`, `TabellifyRegroup`, `TabellifySavedTables`, `TabellifyCsv`). The rule
+`TabellifyTableLayout`, `TabellifyRegroup`, `TabellifySavedTables`, `TabellifyCsv`,
+`TabellifyCellContent`). The rule
 that matters is kept: the model files use no Zotero, DOM, `IOUtils` or `PathUtils` globals,
 so `node:test` loads them directly (`tests/unit/`). There is no `src/modules/` folder.
 (Moving them would be a separate, owner-approved change.)
 
 Model files: `codebook-model.js`, `tag-script-model.js`, `script-suggest-model.js`,
 `tag-monitor-model.js`, `table-layout-model.js`, `regroup-model.js`,
-`saved-tables-model.js`, `csv-model.js`. `workspace.xhtml` loads them with `<script>` tags
+`saved-tables-model.js`, `cell-content-model.js` (F006d), `csv-model.js`. `workspace.xhtml` loads them with `<script>` tags
 before the stores and `workspace.js`, after Zotero's `include.js` (which gives the page the
 shared `Zotero` object).
 
@@ -101,7 +102,8 @@ the main window).
 
 ## 5. Data
 
-- **Reads (read-only):** collections, items and their tags, annotation tags, and the
+- **Reads (read-only):** collections, items and their tags, annotation tags, text, comments and
+  page labels (F006d), and the
   library tag list (`Zotero.Tags.getAll`) for autocomplete. Tabellify never writes to the
   Zotero library or `zotero.sqlite`.
 - **Tabellify-owned data (decided: ADR-0012, 0014, 0016, 0018, 0019):** JSON files in
@@ -113,8 +115,8 @@ the main window).
   - `layout.json` — column and paper order (schema 3, mixed top-level order; ADR-0014 /
     ADR-0019).
   - `tables.json` — saved tables (schema 1; F007b, ADR-0018).
-  - One preference, `extensions.tabellify.countItemTags` ("Also count tags on the paper
-    itself").
+  - Two preferences: `extensions.tabellify.countItemTags` ("Also count tags on the paper
+    itself") and `extensions.tabellify.cellContent` ("Cells show", F006d).
 - **Exports:** CSV (UTF-8 with BOM) written only to the path the user picks in the save
   dialog, via `IOUtils.writeUTF8` with a `tmpPath` (ADR-0017).
 - **Write guard.** `tests/static/write-guard.test.mjs` fails on any library or disk write

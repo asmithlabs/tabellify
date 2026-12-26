@@ -71,6 +71,7 @@
   <script src="chrome://tabellify/content/layout-store.js"/>
   <script src="chrome://tabellify/content/saved-tables-model.js"/>
   <script src="chrome://tabellify/content/tables-store.js"/>
+  <script src="chrome://tabellify/content/cell-content-model.js"/>
   <script src="chrome://tabellify/content/csv-model.js"/>
   <script src="chrome://tabellify/content/csv-export.js"/>
   <script src="chrome://tabellify/content/workspace.js"/>
@@ -220,6 +221,15 @@
       <html:button id="tabellify-table-clear-manual" data-action="clear-manual"
                    hidden="hidden"
                    data-l10n-id="tabellify-table-clear-manual"></html:button>
+      <!-- Feature 006d: what the tag cells show (✓, the text of the tagged highlights, or
+           the text and their comments). workspace.js sets the value from the pref
+           extensions.tabellify.cellContent and saves every change. -->
+      <html:label for="tabellify-cell-content" data-l10n-id="tabellify-cell-content-label"></html:label>
+      <html:select id="tabellify-cell-content">
+        <html:option value="presence" data-l10n-id="tabellify-cell-content-presence"></html:option>
+        <html:option value="highlights" data-l10n-id="tabellify-cell-content-highlights"></html:option>
+        <html:option value="comments" data-l10n-id="tabellify-cell-content-comments"></html:option>
+      </html:select>
       <html:span id="tabellify-table-announce" class="tabellify-visually-hidden"
                  role="status" aria-live="polite"></html:span>
     </html:div>
@@ -339,6 +349,9 @@
       <html:h2 id="tabellify-view-heading"></html:h2>
       <html:p id="tabellify-view-meta" hidden="hidden"></html:p>
       <html:p id="tabellify-view-note" data-l10n-id="tabellify-view-not-saved"></html:p>
+      <!-- Feature 006d: shown for the page table while its cells show text, because a saved
+           table keeps only which cells are filled. -->
+      <html:p id="tabellify-view-cells-note" hidden="hidden" data-l10n-id="tabellify-view-cells-not-saved"></html:p>
       <html:div id="tabellify-view-fields">
         <html:label for="tabellify-view-name" data-l10n-id="tabellify-view-name-label"></html:label>
         <html:input id="tabellify-view-name" type="text" maxlength="200" autocomplete="off"

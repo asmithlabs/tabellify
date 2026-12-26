@@ -33,6 +33,12 @@
  * spreadsheet sorts and filters a column, and extra rows would break that. Without the
  * column the file is exactly what 0.2.0 writes.
  *
+ * Feature 006d: while the table shows highlight text, a paper carries `cells` (tag name → its
+ * passages, from TabellifyCellContent.cells), and a tag cell holds that text instead of "1":
+ * `text (p. 12) [comment]`, one passage per line inside the cell. A ✓ without any text stays
+ * "1". Papers without `cells` give exactly the file 0.3.0 writes. (Uses TabellifyCellContent,
+ * loaded before this file, only for papers with `cells`.)
+ *
  * Classic script (no import/export): workspace.xhtml loads it with <script>, and its one
  * global, TabellifyCsv, is then visible to workspace.js. Never changes its inputs.
  */
@@ -120,13 +126,26 @@ var TabellifyCsv = {
   },
 
   /**
+   * The cell of a tag the paper has: "1", or (Feature 006d) the text of its highlights.
+   * @param {{ cells?: Map<string, object[]> }} paper
+   * @param {string} tag
+   * @param {{ page?: string }} labels
+   * @returns {string}
+   */
+  usedCell(paper, tag, labels) {
+    const passages = paper?.cells?.get(tag) ?? [];
+    return passages.length === 0 ? "1" : TabellifyCellContent.csvText(passages, this.str(labels?.page));
+  },
+
+  /**
    * The rows of the file, cells still unescaped (toCsv quotes them).
    * @param {{ groups?: Array<{ id: string, name?: string, tags?: string[], ungrouped?: boolean, run?: number }>,
    *   papers?: Array<{ title?: string, untitled?: boolean, count?: number, total?: number,
-   *     groups?: Array<{ present?: string[] }>, subcollections?: string[] }>,
+   *     groups?: Array<{ present?: string[] }>, subcollections?: string[],
+   *     cells?: Map<string, Array<{ text: string, comment: string, page: string }>> }>,
    *   counting?: boolean, subcollectionColumn?: boolean }} view  What the table shows now
    *   (workspace.js tableGroups / tableRows / tableCounting / the Subcollection column)
-   * @param {{ title: string, untitled: string, k: string, m: string, subcollection?: string }} labels
+   * @param {{ title: string, untitled: string, k: string, m: string, subcollection?: string, page?: string }} labels
    *   Fluent texts
    * @returns {string[][]}
    */
@@ -160,7 +179,7 @@ var TabellifyCsv = {
       out.push([
         paper.untitled ? this.str(labels?.untitled) : this.str(paper.title),
         ...(places ? [placeCell(paper)] : []),
-        ...columns.map((c) => (present.has(c.tag) ? "1" : "")),
+        ...columns.map((c) => (present.has(c.tag) ? this.usedCell(paper, c.tag, labels) : "")),
         counting ? this.number(paper.count) : "",
         counting ? this.number(paper.total) : "",
       ]);

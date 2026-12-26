@@ -758,6 +758,33 @@
   color: var(--tabellify-color-status-info);
 }
 
+/* Feature 006d: a used tag cell that shows the text of its highlights instead of ✓
+   (workspace.js adds the class). One block per highlight; its comment in italics and its
+   page muted after the text. */
+.tabellify-grid td.tabellify-cell-text {
+  text-align: start;
+  vertical-align: top;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.tabellify-grid td.tabellify-cell-text::before {
+  content: none;
+}
+
+.tabellify-grid .tabellify-passage + .tabellify-passage {
+  margin-top: var(--tabellify-space-2);
+}
+
+.tabellify-grid .tabellify-passage-comment {
+  font-style: italic;
+}
+
+.tabellify-grid .tabellify-passage-page {
+  color: var(--tabellify-color-text-muted);
+  white-space: nowrap;
+}
+
 /* A stronger line where a new group (super-tag) starts. */
 .tabellify-grid .tabellify-group-start {
   border-left: var(--tabellify-border-width-strong) solid var(--tabellify-color-border-strong);
@@ -884,6 +911,19 @@
 #tabellify-items-table col.tabellify-col-title { width: auto; }
 #tabellify-items-table col.tabellify-col-tag { width: 5.5em; }
 #tabellify-items-table col.tabellify-col-count { width: 5.5em; }
+/* Feature 006d: while the cells show text, each tag column is wide enough to read and a
+   long highlight is cut after 8 lines; "View table" and the CSV have all of it.
+   (line-clamp works in Firefox only with these three -webkit- names.) */
+#tabellify-items-table.tabellify-cells-text {
+  width: max(100%, calc(24em + var(--tabellify-tag-columns, 0) * 16em));
+}
+#tabellify-items-table.tabellify-cells-text col.tabellify-col-tag { width: 16em; }
+#tabellify-items-table .tabellify-passage {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 8;
+  overflow: hidden;
+}
 /* Feature 011: the Subcollection column (after Title, only when the table covers more than
    one collection). */
 #tabellify-items-table col.tabellify-col-place { width: 11em; }
@@ -1025,6 +1065,12 @@
 #tabellify-view-grid td.tabellify-col-tag,
 #tabellify-view-grid td.tabellify-col-count {
   white-space: nowrap;
+}
+
+/* Feature 006d: cells with highlight text wrap in the modal copy too. */
+#tabellify-view-grid td.tabellify-cell-text {
+  white-space: normal;
+  min-width: 16em;
 }
 
 #tabellify-view-grid .tabellify-col-title {

@@ -16,8 +16,8 @@ Your Zotero library is your research. Tabellify is built so that it never change
 - The list of your libraries (**My Library** and every **group library** in your Zotero)
   with their names, and the collections in each of them. Feeds are not read.
 - For the collection you choose (and its subcollections), or the collections you tick with
-  **Choose several…**: the papers, their titles, their tags, their file attachments and the
-  tags on their highlights.
+  **Choose several…**: the papers, their titles, their tags, their file attachments and their
+  highlights: the tags, the text, your comments and the page numbers.
 - **Choose several…** only reads the list of collections. It never creates, renames, moves
   or deletes a collection, and never changes what is selected in Zotero's left pane.
 - The list of tag names in the chosen collection's library, or in My Library before you
@@ -45,8 +45,9 @@ library.
 
 - **Its own tab.** Tabellify adds a **Tabellify** tab to Zotero's list of open tabs and closes
   it again. It never closes, moves or changes your other tabs.
-- **One setting.** The checkbox **Also count tags on the paper itself** is stored as the
-  Zotero setting `extensions.tabellify.countItemTags` (true or false) in your Zotero profile.
+- **Two settings.** The checkbox **Also count tags on the paper itself** is stored as the
+  Zotero setting `extensions.tabellify.countItemTags` (true or false), and your **Cells show**
+  choice as `extensions.tabellify.cellContent` (one word), both in your Zotero profile.
 
 ## Tabellify's own files
 
@@ -113,7 +114,7 @@ in step 3.
 ## Removing Tabellify's files and setting
 
 **Uninstalling Tabellify does not remove the `tabellify` folder or the
-`extensions.tabellify.countItemTags` setting.** This is on purpose: Zotero runs the same
+two `extensions.tabellify.` settings.** This is on purpose: Zotero runs the same
 "uninstall" step when it updates a plugin, so deleting there could erase your codebook on
 every update. If you reinstall Tabellify, your codebook and saved tables are still there.
 
@@ -129,14 +130,15 @@ To remove everything by hand:
 2. Quit Zotero (macOS: **Zotero → Quit Zotero**) and start it again.
 3. **Delete the folder.** Open your Zotero data folder (see below) in Finder, and move the
    folder named **`tabellify`** to the Trash. Do not touch anything else in that folder.
-4. **Clear the setting** (optional; it is a single true/false value and harmless to keep).
+4. **Clear the settings** (optional; they are two short values and harmless to keep).
    In the main Zotero window choose **Tools → Developer → Run JavaScript**. In the Run
-   JavaScript window, leave **"Run as async function"** unticked, paste this line and click
+   JavaScript window, leave **"Run as async function"** unticked, paste these lines and click
    **Run**:
    ```js
-   Zotero.Prefs.clear("extensions.tabellify.countItemTags", true)
+   Zotero.Prefs.clear("extensions.tabellify.countItemTags", true);
+   Zotero.Prefs.clear("extensions.tabellify.cellContent", true)
    ```
-   Nothing visible happens; the setting is gone.
+   Nothing visible happens; the settings are gone.
 
 ### Where is my Zotero data folder?
 

@@ -7,6 +7,14 @@ All notable changes to Tabellify are recorded here, following
 Security fixes are summarized here once fixed (see [SECURITY.md](SECURITY.md)); open findings
 are never published.
 
+## [Unreleased]
+
+### Added
+- **Highlight text in the table** (Feature 006d). **Cells show** above the table switches the tag
+  cells between ✓, the text of the highlights that carry the tag, and that text with your
+  comments, each with its page. **View table** and **Export CSV** show the same. The counts,
+  sorting and saved tables are unchanged; a saved table keeps only the ✓ marks.
+
 ## [0.3.0] - 2026-11-25
 
 ### Added

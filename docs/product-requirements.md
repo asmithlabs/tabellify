@@ -51,7 +51,7 @@ Tabellify turns **curated tags** into **structured literature tables** inside Zo
 | F004 | Curated tag list (codebook) with super-tag groups, stored by Tabellify | Done (v0.1.0) |
 | F005 | Tag monitor: used / remaining curated tags for a collection; 005b "Tabellify tags" item pane / reader section, 005c table layout, 005d design system | Done (v0.1.0) |
 | F006 | Table builder: rows = papers, columns = (super-)tags, preview grid; 006a workspace restructure, 006b tag autocomplete, 006c drag regrouping | Done (v0.1.0) for 006a–006c |
-| 006d | Highlight text in table cells (the original F006 addition) | Planned |
+| 006d | Highlight text in table cells (the original F006 addition); spec `docs/features/006d-cell-content.md` | Built, waiting for the owner's smoke test |
 | F007 | Save / list / edit / delete table configurations (persistent); 007a "View table" modal, 007b saved tables | Done (v0.1.0) |
 | F008 | CSV export (then optional XLSX) | Done (v0.1.0) for CSV; XLSX Planned |
 | F009 | Column customization: user-created columns, drag-and-drop reorder, column types | Planned |
@@ -131,7 +131,7 @@ ADRs where CLAUDE.md rule 7 applies) before it is built. Order is not decided.
 | 010c Assisted highlighting | Open the PDF at an accepted suggestion; the user highlights and tags with Zotero's tools; Tabellify links it. No Tabellify library writes | Planned | F010 spec; ADR-0025 §1 |
 | 010d AI highlights | Tabellify creates tagged highlights for accepted suggestions, with a marker tag and per-run removal. **First library write**; only after a read-only spike and owner approval | Planned | F010 spec; ADR-0025 |
 | 010e AI-proposed columns | Idea only: the AI proposes codebook columns for a collection | Not planned (owner question F010 Q18) | — |
-| 006d | Highlight text in table cells (the original F006 addition) | Planned | — |
+| 006d | Highlight text in table cells (the original F006 addition) | Built, waiting for the owner's smoke test | `docs/features/006d-cell-content.md` |
 | F008b | XLSX export (F008 delivered CSV) | Planned | — |
 | F009 | Column customization: user-created columns, drag-and-drop reorder, column types | Planned | — |
 
