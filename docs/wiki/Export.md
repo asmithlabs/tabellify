@@ -47,7 +47,8 @@ characters. If nothing is left, the name starts with "Tabellify table".
 ### Columns
 
 **Title**, then **Subcollection** if the table shows that column (see below), then every
-tag column in the order shown, then two number columns:
+tag column in the order shown, then [your own columns](Table-Builder#your-own-columns), then two
+number columns:
 **Tags used (k)** and **Codebook tags (M)** (the k/M column, split in two so a spreadsheet can
 calculate with it).
 
@@ -60,6 +61,7 @@ calculate with it).
   - row 2: `Title`, the tag names, `Tags used (k)`, `Codebook tags (M)` (with
     `Subcollection` after `Title` when that column is shown; the cell above it in row 1 is
     empty).
+  - above your own columns, row 1 reads **Your columns**.
 - **One header row** (just row 2) when the table on screen has only one header row (no group
   has tags).
 

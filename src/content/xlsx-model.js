@@ -32,7 +32,17 @@ var TabellifyXlsx = {
   SHEET_NAME: "Table",
 
   /** Column widths in characters (Excel's unit). */
-  WIDTHS: { title: 50, places: 24, tag: 14, tagText: 45, number: 12 },
+  WIDTHS: { title: 50, places: 24, tag: 14, tagText: 45, own: 24, number: 12 },
+
+  /**
+   * A text that is written as a number: k, M, or a value in an own number column (F009). At
+   * most 15 digits, because Excel changes the digits after that; a longer one stays text.
+   */
+  isNumber(text) {
+    return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text)
+      && text.replace(/[eE].*$/, "").replace(/\D/g, "").length <= 15
+      && Number.isFinite(Number(text));
+  },
 
   XML_HEAD: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n',
 
@@ -102,8 +112,8 @@ var TabellifyXlsx = {
       const header = r < headerRows;
       // Only the first cell of a merged group name has the text.
       if (value === "" || (r === 0 && headerRows === 2 && merged.has(c))) return "";
-      // Numbers are only what Tabellify computed (k, M) and the ✓, which is 1 as in the CSV.
-      if (!header && ((kinds[c] === "number" && Number.isFinite(Number(value))) || (kinds[c] === "tag" && value === "1"))) {
+      // Numbers are k, M, own number columns, and the ✓, which is 1 as in the CSV.
+      if (!header && ((kinds[c] === "number" && this.isNumber(value)) || (kinds[c] === "tag" && value === "1"))) {
         return `<c r="${ref}" s="3"><v>${Number(value)}</v></c>`;
       }
       if (!header && kinds[c] === "tag") textInTags = true;

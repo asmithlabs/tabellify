@@ -28,6 +28,9 @@
 // IOUtils writes in src/content/tables-store.js, which saves Tabellify's own tables.json
 // (the saved tables) in <data dir>/tabellify/ (never the Zotero library). Its extra rules
 // are in the "F007b AC22" test below.
+// Feature 009 (docs/features/009-custom-columns.md, AC9; ADR-0029 §7) authorizes a fifth:
+// IOUtils writes in src/content/columns-store.js, which saves Tabellify's own columns.json
+// (the user's own columns) in the same folder (never the Zotero library).
 //
 // Pattern sources: Zotero's data-object API names (Zotero.DataObject save/erase family,
 // Zotero.Item tag/field/collection/relation setters, Zotero.Collection item membership,
@@ -107,6 +110,8 @@ const ALLOWLIST = [
   { file: "content/csv-export.js", pattern: "IOUtils write", spec: "docs/features/008-export-csv.md" },
   // F007b / ADR-0018 §5: the saved tables store writes tables.json (+ .tmp/.bak) in the same folder.
   { file: "content/tables-store.js", pattern: "IOUtils write", spec: "docs/features/007b-saved-tables.md" },
+  // F009 / ADR-0029 §7: the columns store writes columns.json (+ .tmp/.bak) in the same folder.
+  { file: "content/columns-store.js", pattern: "IOUtils write", spec: "docs/decisions/0029-custom-columns-storage.md" },
 ];
 
 /**
@@ -146,12 +151,13 @@ test("AC6: src/ contains no Zotero library-write calls (heuristic denylist)", ()
   assert.deepEqual(violations, [], `library-write calls found:\n${violations.join("\n")}`);
 });
 
-test("F004 AC11 / F005c T6 / F008 AC17 / F007b AC22: the allow-list has exactly the four entries, each really needed", () => {
+test("F004 AC11 / F005c T6 / F008 AC17 / F007b AC22 / F009 AC9: the allow-list has exactly the five entries, each really needed", () => {
   assert.deepEqual(ALLOWLIST, [
     { file: "content/codebook-store.js", pattern: "IOUtils write", spec: "docs/features/004-codebook.md" },
     { file: "content/layout-store.js", pattern: "IOUtils write", spec: "docs/decisions/0014-table-layout-storage.md" },
     { file: "content/csv-export.js", pattern: "IOUtils write", spec: "docs/features/008-export-csv.md" },
     { file: "content/tables-store.js", pattern: "IOUtils write", spec: "docs/features/007b-saved-tables.md" },
+    { file: "content/columns-store.js", pattern: "IOUtils write", spec: "docs/decisions/0029-custom-columns-storage.md" },
   ]);
   // A stale entry (file no longer writes) would silently allow a future write: fail instead.
   for (const a of ALLOWLIST) {
@@ -159,7 +165,7 @@ test("F004 AC11 / F005c T6 / F008 AC17 / F007b AC22: the allow-list has exactly 
     assert.ok(hits.length > 0, `allow-list entry ${a.file} [${a.pattern}] matches nothing`);
   }
   // Only the authorized pattern is allowed there: no other write kind in the store.
-  for (const file of ["content/codebook-store.js", "content/layout-store.js", "content/csv-export.js", "content/tables-store.js"]) {
+  for (const file of ["content/codebook-store.js", "content/layout-store.js", "content/csv-export.js", "content/tables-store.js", "content/columns-store.js"]) {
     const store = findWrites(readFileSync(join(srcDir, file), "utf8"));
     assert.deepEqual(store.filter((h) => h.pattern !== "IOUtils write"), [], file);
   }
@@ -219,6 +225,19 @@ test("F007b AC22 / ADR-0018 §5 / F011 AC19 (ADR-0027 §2): tables-store.js writ
   // No other file in src/ mentions tables.json except the store (and comments).
   const offenders = sourceFiles("content/tables-store.js")
     .filter(([, text]) => /tables\.json/.test(codeOnly(text)))
+    .map(([rel]) => rel);
+  assert.deepEqual(offenders, []);
+});
+
+test("F009 AC9 / ADR-0029 §7: columns-store.js writes only columns.json, in one call", () => {
+  const code = codeOnly(readFileSync(join(srcDir, "content/columns-store.js"), "utf8"));
+  assert.match(code, /FILE_NAME:\s*"columns\.json"/);
+  assert.equal((code.match(/\bfs\.writeJSON\(/g) ?? []).length, 1, "exactly one fs.writeJSON( call");
+  assert.match(code, /const path = fs\.join\(dir, this\.FILE_NAME\);/);
+  assert.match(code, /writeJSON\(path, clean, \{ tmpPath: path \+ "\.tmp", backupFile: path \+ "\.bak" \}\)/);
+  assert.doesNotMatch(code, /\bmode\s*:/);
+  const offenders = sourceFiles("content/columns-store.js")
+    .filter(([, text]) => /columns\.json/.test(codeOnly(text)))
     .map(([rel]) => rel);
   assert.deepEqual(offenders, []);
 });

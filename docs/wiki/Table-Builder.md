@@ -21,7 +21,8 @@ From left to right:
      places each get their own.
    - If no group has tags, there is only one header row (no group names, no "Ungrouped").
    - A group without tags has no column.
-5. **k/M**: how many of the codebook tags the paper uses (see [Tag Monitor](Tag-Monitor)).
+5. **Your columns**, if you added any; see [below](#your-own-columns).
+6. **k/M**: how many of the codebook tags the paper uses (see [Tag Monitor](Tag-Monitor)).
 
 A tag cell shows **✓** when the paper uses that tag, and is empty otherwise. Pointing at a cell
 shows, for example, "Heat index: Used" or "Heat index: Not used". The header stays visible
@@ -44,6 +45,31 @@ an image. A very long highlight is cut after 8 lines; [**View table**](Saved-Tab
 [**Export CSV**](Export) have all of it.
 
 A **saved table** keeps only the ✓ marks, not the text. Tabellify remembers your choice.
+
+## Your own columns
+
+For facts that are not a highlight, such as study design, sample size or "include?".
+
+1. Click **Your columns…** above the table.
+2. Type a **Name**, choose a **Type** (Text, Number, Choice, or Yes or no) and click
+   **Add column**. For Choice, type the choices, one per line.
+3. Click **Close**. *What you should see:* the column under **Your columns**, left of k/M.
+4. Click a cell, type or choose a value, and press **Enter** or click elsewhere. **Esc** puts the
+   old value back.
+
+- A value belongs to the paper, so it is the same in every collection.
+- A number uses digits and a point: `1250`, `0.5`. Anything else is not saved, and a message
+  shows what you typed.
+- In the dialog you can rename a column, change its type, move it **Up** or **Down**, or delete
+  it. Deleting asks first and says how many values go with it.
+- Changing a type or a choice never deletes values. One that no longer fits is shown in red.
+- Click a column's header to sort by it. Empty cells come last. While you type, rows stay where
+  they are; the order is updated the next time the table is drawn.
+- **View table** and the [exports](Export) include the columns. A saved table leaves them out for
+  now.
+- The values are kept in Tabellify's own file `columns.json` on this computer. **Zotero does not
+  sync them**, so include that file in your backup. See
+  [Data Safety and Privacy](Data-Safety-and-Privacy).
 
 ## The Subcollection column
 
@@ -202,7 +228,7 @@ layout, your changes are not saved and the file is left alone; see
 These are not available yet:
 
 - **Highlight text in saved tables.**
-- **More column options:** your own columns, column types, hiding columns and column widths.
+- **More column options:** hiding columns and column widths.
 
 One row per highlight, instead of one row per paper, is an open question and not planned
 yet.

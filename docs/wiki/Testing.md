@@ -35,6 +35,7 @@ sandbox. Stores and the CSV writer get a fake file system or fake I/O.
 | `csv-export.test.mjs` | Save dialog and write with a fake `io` (cancel writes nothing, one write) |
 | `saved-tables-model.test.mjs` | `tables.json` validation, snapshot, live view, limits |
 | `tables-store.test.mjs` | `tables.json` store with a fake `fs` |
+| `custom-columns-model.test.mjs`, `columns-store.test.mjs` | Your own columns: rules, sorting, exports; `columns.json` with a fake `fs` |
 | `reader-tags.test.mjs` | The item pane section with fake Zotero objects |
 | `workspace-helpers.test.mjs`, `workspace-table.test.mjs` | Workspace helpers and table rendering with a fake DOM |
 | `workspace-init-unload.test.mjs` | The real workspace `init()` / `onUnload()` with a fake Zotero (no late observer, SEC-012) |

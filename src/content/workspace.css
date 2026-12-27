@@ -105,6 +105,7 @@
 .tabellify-status,
 #tabellify-codebook-status,
 #tabellify-layout-status,
+#tabellify-own-status,
 #tabellify-export-status,
 #tabellify-view-export-status,
 #tabellify-saved-status,
@@ -124,6 +125,7 @@
 #tabellify-view-export-status.tabellify-export-error::before,
 #tabellify-saved-status.tabellify-export-error::before,
 #tabellify-saved-message::before,
+#tabellify-own-status::before,
 #tabellify-layout-status::before,
 #tabellify-monitor-message::before {
   display: inline-block;
@@ -160,6 +162,7 @@
 #tabellify-view-export-status.tabellify-export-error,
 #tabellify-saved-status.tabellify-export-error,
 #tabellify-saved-message.tabellify-saved-error,
+#tabellify-own-status,
 #tabellify-layout-status {
   color: var(--tabellify-color-status-error);
   font-weight: bold;
@@ -171,6 +174,7 @@
 #tabellify-view-export-status.tabellify-export-error::before,
 #tabellify-saved-status.tabellify-export-error::before,
 #tabellify-saved-message.tabellify-saved-error::before,
+#tabellify-own-status::before,
 #tabellify-layout-status::before {
   content: "!";
 }
@@ -178,6 +182,7 @@
 /* The file path after a codebook, layout, export or saved tables message. */
 #tabellify-codebook-status code,
 #tabellify-layout-status code,
+#tabellify-own-status code,
 #tabellify-export-status code,
 #tabellify-view-export-status code,
 #tabellify-saved-status code,
@@ -785,6 +790,56 @@
   white-space: nowrap;
 }
 
+/* Feature 009: your own columns. The value is a button that fills the cell and looks like
+   plain text until it is pointed at or focused; the editor takes its place. */
+.tabellify-grid td.tabellify-col-own {
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.tabellify-grid button.tabellify-own-value {
+  appearance: none;
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 1.6em;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  white-space: normal;
+  cursor: text;
+}
+
+.tabellify-grid button.tabellify-own-value:hover {
+  outline: var(--tabellify-border-width) solid var(--tabellify-color-border-strong);
+}
+
+.tabellify-grid button.tabellify-own-value:focus-visible,
+.tabellify-grid .tabellify-own-input:focus-visible {
+  outline: var(--tabellify-focus-width) solid var(--tabellify-color-focus-ring);
+}
+
+.tabellify-grid .tabellify-own-input {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  font: inherit;
+}
+
+.tabellify-grid td.tabellify-own-number {
+  text-align: end;
+}
+
+/* A value typed before the column's type changed (the tooltip says so). */
+.tabellify-grid td.tabellify-own-misfit {
+  font-style: italic;
+  color: var(--tabellify-color-status-error);
+}
+
 /* A stronger line where a new group (super-tag) starts. */
 .tabellify-grid .tabellify-group-start {
   border-left: var(--tabellify-border-width-strong) solid var(--tabellify-color-border-strong);
@@ -877,7 +932,7 @@
    (--tabellify-tag-columns is set by workspace.js); the page then scrolls sideways
    instead of squeezing each tag column below 5.5em. The Title column takes the rest. */
 #tabellify-items-table {
-  width: max(100%, calc(24em + var(--tabellify-tag-columns, 0) * 5.5em));
+  width: max(100%, calc(24em + var(--tabellify-tag-columns, 0) * 5.5em + var(--tabellify-own-columns, 0) * 9em));
 }
 
 /* Sticky header: the header cells stay at the top of the scrolling area
@@ -910,12 +965,13 @@
 #tabellify-items-table col.tabellify-col-grip { width: 2.5em; }
 #tabellify-items-table col.tabellify-col-title { width: auto; }
 #tabellify-items-table col.tabellify-col-tag { width: 5.5em; }
+#tabellify-items-table col.tabellify-col-own { width: 9em; }
 #tabellify-items-table col.tabellify-col-count { width: 5.5em; }
 /* Feature 006d: while the cells show text, each tag column is wide enough to read and a
    long highlight is cut after 8 lines; "View table" and the CSV have all of it.
    (line-clamp works in Firefox only with these three -webkit- names.) */
 #tabellify-items-table.tabellify-cells-text {
-  width: max(100%, calc(24em + var(--tabellify-tag-columns, 0) * 16em));
+  width: max(100%, calc(24em + var(--tabellify-tag-columns, 0) * 16em + var(--tabellify-own-columns, 0) * 9em));
 }
 #tabellify-items-table.tabellify-cells-text col.tabellify-col-tag { width: 16em; }
 #tabellify-items-table .tabellify-passage {
@@ -1151,6 +1207,94 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--tabellify-space-3);
+  justify-content: flex-end;
+}
+
+/* ---------------------------------------------------------------------------------------
+   Your columns (Feature 009): an HTML <dialog> like the collection picker above.
+   --------------------------------------------------------------------------------------- */
+
+#tabellify-columns-dialog {
+  box-sizing: border-box;
+  width: min(40em, calc(100% - 2 * var(--tabellify-space-6)));
+  max-height: calc(100% - 2 * var(--tabellify-space-6));
+  overflow: auto;
+  padding: var(--tabellify-space-5);
+  border: var(--tabellify-border-width) solid var(--tabellify-color-border-strong);
+  border-radius: var(--tabellify-radius-md);
+  background-color: var(--tabellify-color-surface);
+  color: var(--tabellify-color-text);
+}
+
+#tabellify-columns-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tabellify-space-3);
+}
+
+#tabellify-columns-dialog h2,
+#tabellify-columns-dialog p {
+  margin: 0;
+}
+
+#tabellify-columns-help,
+#tabellify-columns-none,
+.tabellify-columns-item-type {
+  font-size: var(--tabellify-font-size-sm);
+  color: var(--tabellify-color-text-muted);
+}
+
+#tabellify-columns-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.tabellify-columns-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tabellify-space-2);
+  padding-block: var(--tabellify-space-2);
+  border-bottom: var(--tabellify-border-width) solid var(--tabellify-color-border);
+}
+
+.tabellify-columns-label {
+  overflow-wrap: anywhere;
+}
+
+.tabellify-columns-item-type {
+  margin-inline-start: var(--tabellify-space-3);
+}
+
+.tabellify-columns-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tabellify-space-2);
+}
+
+#tabellify-columns-form,
+#tabellify-columns-choices-row:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tabellify-space-2);
+}
+
+#tabellify-columns-status {
+  color: var(--tabellify-color-status-error);
+  font-weight: bold;
+}
+
+#tabellify-columns-form-actions,
+#tabellify-columns-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tabellify-space-3);
+}
+
+#tabellify-columns-actions {
   justify-content: flex-end;
 }
 

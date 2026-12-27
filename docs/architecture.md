@@ -42,7 +42,7 @@ src/
 │   ├── tokens.css           F005d: design tokens, linked before workspace.css (ADR-0015)
 │   ├── workspace.css        component styles (semantic tokens only)
 │   ├── *-model.js           PURE logic, no Zotero globals (see below)
-│   ├── *-store.js           load/save of Tabellify's own JSON files (codebook, layout, tables)
+│   ├── *-store.js           load/save of Tabellify's own JSON files (codebook, layout, tables, own columns)
 │   ├── csv-export.js        F008: save dialog + the writes of an exported CSV or Excel file (ADR-0017, ADR-0028)
 │   └── icons/               item pane section icons
 └── locale/en-US/            Fluent strings (tabellify.ftl)
@@ -53,14 +53,14 @@ names `src/modules/` for pure logic; the established practice since F004 is to k
 files beside the page that loads them, as classic scripts that each define one global
 (`TabellifyCodebook`, `TabellifyTagScript`, `TabellifyScriptSuggest`, `TabellifyTagMonitor`,
 `TabellifyTableLayout`, `TabellifyRegroup`, `TabellifySavedTables`, `TabellifyCsv`,
-`TabellifyCellContent`, `TabellifyXlsx`). The rule
+`TabellifyCellContent`, `TabellifyXlsx`, `TabellifyCustomColumns`). The rule
 that matters is kept: the model files use no Zotero, DOM, `IOUtils` or `PathUtils` globals,
 so `node:test` loads them directly (`tests/unit/`). There is no `src/modules/` folder.
 (Moving them would be a separate, owner-approved change.)
 
 Model files: `codebook-model.js`, `tag-script-model.js`, `script-suggest-model.js`,
 `tag-monitor-model.js`, `table-layout-model.js`, `regroup-model.js`,
-`saved-tables-model.js`, `cell-content-model.js` (F006d), `csv-model.js`, `xlsx-model.js` (F008b). `workspace.xhtml` loads them with `<script>` tags
+`saved-tables-model.js`, `cell-content-model.js` (F006d), `csv-model.js`, `xlsx-model.js` (F008b), `custom-columns-model.js` (F009). `workspace.xhtml` loads them with `<script>` tags
 before the stores and `workspace.js`, after Zotero's `include.js` (which gives the page the
 shared `Zotero` object).
 
@@ -114,19 +114,21 @@ the main window).
     `codebooks.v1.json` is a one-time copy of an old schema 1 file (`mode: "create"`).
   - `layout.json` — column and paper order (schema 3, mixed top-level order; ADR-0014 /
     ADR-0019).
-  - `tables.json` — saved tables (schema 1; F007b, ADR-0018).
+  - `tables.json` — saved tables (schema 2; F007b / F011, ADR-0018 / ADR-0027).
+  - `columns.json` — the user's own columns and values (schema 1; F009, ADR-0029).
   - Two preferences: `extensions.tabellify.countItemTags` ("Also count tags on the paper
     itself") and `extensions.tabellify.cellContent` ("Cells show", F006d).
 - **Exports:** CSV (UTF-8 with BOM) or an Excel workbook, written only to the path the user
   picks in the save dialog, via `IOUtils.writeUTF8` or `IOUtils.write` with a `tmpPath` (ADR-0017,
   ADR-0028).
 - **Write guard.** `tests/static/write-guard.test.mjs` fails on any library or disk write
-  call on its deny list anywhere in `src/`, except four allow-listed entries, each "IOUtils write" in one file and tied to
+  call on its deny list anywhere in `src/`, except five allow-listed entries, each "IOUtils write" in one file and tied to
   a spec or ADR:
   1. `content/codebook-store.js` (F004)
   2. `content/layout-store.js` (ADR-0014)
   3. `content/csv-export.js` (F008 and F008b, ADR-0017 and ADR-0028; exactly two calls)
   4. `content/tables-store.js` (F007b)
+  5. `content/columns-store.js` (F009, ADR-0029)
 
 ## 6. Tooling
 

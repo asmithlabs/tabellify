@@ -386,6 +386,15 @@ in `docs/features/008b-export-xlsx.md`.
 | `IOUtils.write(path, Uint8Array, { tmpPath })` | F008b: write the Excel file's bytes to the path the dialog returned | Verified (source) | ESR 140 (Zotero 10.0.9) | moz:[`dom/chrome-webidl/IOUtils.webidl`](https://searchfox.org/mozilla-esr140/source/dom/chrome-webidl/IOUtils.webidl) (`Promise<unsigned long long> write(DOMString path, Uint8Array data, optional WriteOptions options = {})`) | **Write.** Only in `src/content/csv-export.js` (write-guard entry 3, ADR-0028 §4), with the same options as `writeUTF8` in the F008 row |
 | `TextEncoder` in the workspace document | F008b: the workbook's XML as UTF-8 bytes | Standard web API of every document | ESR 140 | See the F008 `UTF8String` row for lone surrogates | Confirmed in Zotero only by the smoke test |
 
+### Feature 009 rows (your own columns)
+
+No new Zotero API. `columns-store.js` uses `IOUtils.readJSON`, `stat`, `writeJSON` (with `tmpPath` and
+`backupFile`) and `makeDirectory` exactly as the F004 rows describe.
+
+| Behaviour | Used for | Status | Notes |
+|---|---|---|---|
+| A write started in `unload` finishes after the workspace document is gone | F009: a value still being typed when the tab closes | **UNVERIFIED** | Several `await`s run before the write. Step 6 of the smoke test in `docs/features/009-custom-columns.md` observes it |
+
 ## Runtime checks for owner
 
 Run these in the **dev profile only**: Tools → Developer → Run JavaScript. Tick "Run as

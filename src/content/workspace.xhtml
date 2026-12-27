@@ -70,6 +70,8 @@
   <script src="chrome://tabellify/content/table-layout-model.js"/>
   <script src="chrome://tabellify/content/regroup-model.js"/>
   <script src="chrome://tabellify/content/layout-store.js"/>
+  <script src="chrome://tabellify/content/custom-columns-model.js"/>
+  <script src="chrome://tabellify/content/columns-store.js"/>
   <script src="chrome://tabellify/content/saved-tables-model.js"/>
   <script src="chrome://tabellify/content/tables-store.js"/>
   <script src="chrome://tabellify/content/cell-content-model.js"/>
@@ -223,6 +225,9 @@
       <html:button id="tabellify-table-clear-manual" data-action="clear-manual"
                    hidden="hidden"
                    data-l10n-id="tabellify-table-clear-manual"></html:button>
+      <!-- Feature 009: opens the dialog "Your columns" further down. -->
+      <html:button id="tabellify-own-columns" data-action="own-columns" aria-haspopup="dialog"
+                   data-l10n-id="tabellify-own-columns"></html:button>
       <!-- Feature 006d: what the tag cells show (✓, the text of the tagged highlights, or
            the text and their comments). workspace.js sets the value from the pref
            extensions.tabellify.cellContent and saves every change. -->
@@ -241,6 +246,14 @@
     <html:p id="tabellify-layout-status" role="status" hidden="hidden">
       <html:span id="tabellify-layout-status-text"></html:span>
       <html:code id="tabellify-layout-status-path" hidden="hidden"></html:code>
+    </html:p>
+
+    <!-- Feature 009 (ADR-0029): problems with your own columns: their file, or a
+         value that was not taken. Filled by workspace.js with plain text; the path or the
+         typed value follows in <code>. -->
+    <html:p id="tabellify-own-status" role="status" hidden="hidden">
+      <html:span id="tabellify-own-status-text"></html:span>
+      <html:code id="tabellify-own-status-detail" hidden="hidden"></html:code>
     </html:p>
 
     <!-- Status messages: workspace.js removes `hidden` from at most one of them. -->
@@ -356,6 +369,8 @@
       <!-- Feature 006d: shown for the page table while its cells show text, because a saved
            table keeps only which cells are filled. -->
       <html:p id="tabellify-view-cells-note" hidden="hidden" data-l10n-id="tabellify-view-cells-not-saved"></html:p>
+      <!-- Feature 009: the same for your own columns. -->
+      <html:p id="tabellify-view-own-note" hidden="hidden" data-l10n-id="tabellify-view-own-not-saved"></html:p>
       <html:div id="tabellify-view-fields">
         <html:label for="tabellify-view-name" data-l10n-id="tabellify-view-name-label"></html:label>
         <html:input id="tabellify-view-name" type="text" maxlength="200" autocomplete="off"
@@ -416,6 +431,42 @@
                      data-l10n-id="tabellify-picker-apply"></html:button>
         <html:button id="tabellify-picker-cancel" data-action="cancel"
                      data-l10n-id="tabellify-picker-cancel"></html:button>
+      </html:div>
+    </html:dialog>
+
+    <!-- Feature 009 (ADR-0029): the dialog "Your columns": the list of your own columns and a
+         form to add or change one. workspace.js builds the list as plain text and keeps Tab
+         inside. Every change is saved at once in Tabellify's own file, never in the Zotero
+         library. The choices box is shown only for the type "Choice". -->
+    <html:dialog id="tabellify-columns-dialog" aria-labelledby="tabellify-columns-heading">
+      <html:h2 id="tabellify-columns-heading" data-l10n-id="tabellify-own-heading"></html:h2>
+      <html:p id="tabellify-columns-help" data-l10n-id="tabellify-own-help"></html:p>
+      <html:p id="tabellify-columns-none" hidden="hidden"></html:p>
+      <html:ul id="tabellify-columns-list"></html:ul>
+      <html:div id="tabellify-columns-form">
+        <html:label for="tabellify-columns-name" data-l10n-id="tabellify-own-name-label"></html:label>
+        <html:input id="tabellify-columns-name" type="text" maxlength="200" autocomplete="off"/>
+        <html:label for="tabellify-columns-type" data-l10n-id="tabellify-own-type-label"></html:label>
+        <html:select id="tabellify-columns-type">
+          <html:option value="text" data-l10n-id="tabellify-own-type-text"></html:option>
+          <html:option value="number" data-l10n-id="tabellify-own-type-number"></html:option>
+          <html:option value="choice" data-l10n-id="tabellify-own-type-choice"></html:option>
+          <html:option value="yesno" data-l10n-id="tabellify-own-type-yesno"></html:option>
+        </html:select>
+        <html:div id="tabellify-columns-choices-row" hidden="hidden">
+          <html:label for="tabellify-columns-choices" data-l10n-id="tabellify-own-choices-label"></html:label>
+          <html:textarea id="tabellify-columns-choices" rows="4"></html:textarea>
+        </html:div>
+        <html:p id="tabellify-columns-status" role="alert" hidden="hidden"></html:p>
+        <html:div id="tabellify-columns-form-actions">
+          <html:button id="tabellify-columns-submit" data-action="submit"></html:button>
+          <html:button id="tabellify-columns-cancel-edit" data-action="cancel-edit" hidden="hidden"
+                       data-l10n-id="tabellify-own-cancel-edit"></html:button>
+        </html:div>
+      </html:div>
+      <html:div id="tabellify-columns-actions">
+        <html:button id="tabellify-columns-close" data-action="close"
+                     data-l10n-id="tabellify-own-close"></html:button>
       </html:div>
     </html:dialog>
   </html:main>

@@ -124,7 +124,7 @@ function tokenTable(cssText) {
 const tokenInfo = tokenTable(tokensCss);
 
 /** Custom properties set from JavaScript, not in tokens.css (workspace.js, F005c). */
-const SCRIPT_PROPERTIES = new Set(["--tabellify-tag-columns"]);
+const SCRIPT_PROPERTIES = new Set(["--tabellify-tag-columns", "--tabellify-own-columns"]);
 
 /** Properties that can carry a colour (ADR-0015 §7). */
 const COLOUR_PROPERTY = /^(?:color|background(?:-[\w-]+)?|border(?:-[\w-]+)?|outline(?:-[\w-]+)?|box-shadow|text-decoration-color|caret-color|accent-color|fill|stroke)$/i;

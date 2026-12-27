@@ -394,6 +394,15 @@ var TabellifyWorkspace = {
     this.cellContent = this.readCellContent();
     cellSelect.value = this.cellContent;
     cellSelect.addEventListener("change", this.onCellContentChange);
+    // F009: leaving a cell editor saves it (delegated on the table), and the dialog "Your
+    // columns": clicks, the Type list, keys (Enter, Esc, Tab wrap) and "close". Removed in
+    // onUnload.
+    table.addEventListener("focusout", this.onTableFocusout);
+    const columnsDialog = this.el("tabellify-columns-dialog");
+    columnsDialog.addEventListener("click", this.onColumnsClick);
+    columnsDialog.addEventListener("change", this.onColumnsChange);
+    columnsDialog.addEventListener("keydown", this.onColumnsKeydown);
+    columnsDialog.addEventListener("close", this.onColumnsClose);
     try {
       // SEC-012: every `await` below is a pause during which the user can close the tab.
       // onUnload then runs (and sets `unloaded`) while this function is still waiting. So
@@ -531,6 +540,7 @@ var TabellifyWorkspace = {
       this.renderSavedList();
     }
     if (!recompute || value === "") {
+      this.commitOwnEdit(); // F009: the table goes; a value being typed is kept
       this.monitorData = null;
       this.setTableHidden(true);
       this.el("tabellify-items-body").replaceChildren(); // remove old rows (no markup involved)
@@ -576,6 +586,7 @@ var TabellifyWorkspace = {
       );
     } catch (e) {
       if (request !== this.requestCounter) return;
+      this.commitOwnEdit();
       this.monitorData = null;
       this.setTableHidden(true);
       this.el("tabellify-items-body").replaceChildren();
@@ -1131,6 +1142,7 @@ var TabellifyWorkspace = {
     // kept for the callers that name one collection; null when nothing is in scope.
     return {
       rootId: scope[0] ?? null, selection, scopeIds: scope, gone,
+      libraryID: TabellifySelection.libraryOfSelection(selection), // F009: part of a paper's key
       collections, collectionKeys, papers, keys, annotationErrors, scopeSize: scope.length,
     };
   },
@@ -1185,6 +1197,12 @@ var TabellifyWorkspace = {
       this.renderPills();
       return null;
     }
+    // F009: a live update must not close the cell being edited. The table is drawn again when
+    // the edit ends (endOwnEdit).
+    if (this.ownEdit) {
+      this.ownRenderPending = true;
+      return null;
+    }
     const message = this.el("tabellify-monitor-message");
     const summary = this.el("tabellify-monitor-summary");
     const warning = this.el("tabellify-monitor-warning");
@@ -1229,6 +1247,12 @@ var TabellifyWorkspace = {
       result.papers = result.papers.map((p) => ({
         ...p,
         cells: TabellifyCellContent.cells(highlights.get(p.id), this.cellContent),
+      }));
+    }
+    // F009: the paper's values in the user's own columns, in column order.
+    if (this.ownColumns().length > 0) {
+      result.papers = result.papers.map((p) => ({
+        ...p, own: TabellifyCustomColumns.valuesFor(this.ownData, this.ownPaperKey(p.id)),
       }));
     }
     // Counts make sense only with a loaded codebook that has tags.
@@ -1293,6 +1317,8 @@ var TabellifyWorkspace = {
    */
   renderPaperTable(result, counting) {
     const body = this.el("tabellify-items-body");
+    const ownFocus = this.ownCellFocus(); // F009: put back after the rebuild
+    const own = this.ownColumns();
     body.replaceChildren();
     // F011: the extra <tbody> elements of earlier group header rows go too.
     for (const extra of this.el("tabellify-items-table").querySelectorAll("tbody.tabellify-place-group")) extra.remove();
@@ -1307,6 +1333,12 @@ var TabellifyWorkspace = {
     // F011: sorted by Subcollection while the column is gone (one collection chosen): the
     // default sort, as for a tag column that left the codebook.
     if (this.sortKey === TabellifyTagMonitor.SUBCOLLECTION_SORT && !this.tablePlaces) {
+      this.sortKey = TabellifyTagMonitor.DEFAULT_SORT.key;
+      this.sortDirection = TabellifyTagMonitor.DEFAULT_SORT.direction;
+    }
+    // F009: the same for an own column that was deleted.
+    const ownSort = TabellifyCustomColumns.sortKeyColumn(this.sortKey);
+    if (ownSort !== null && !own.some((c) => c.id === ownSort)) {
       this.sortKey = TabellifyTagMonitor.DEFAULT_SORT.key;
       this.sortDirection = TabellifyTagMonitor.DEFAULT_SORT.direction;
     }
@@ -1345,7 +1377,8 @@ var TabellifyWorkspace = {
       // Title, (F011) Subcollection, tag cells and k/M come from paperCells (shared with the
       // F007a copy).
       const { title, place, tagCells, count } = this.paperCells(paper, groups, counting, nameColumn, this.tablePlaces);
-      tr.append(this.rowGripCell(paper), title, ...(place ? [place] : []), ...tagCells, count);
+      const ownCells = own.map((column, i) => this.ownCell(column, paper.own?.[i] ?? "", i === 0, true));
+      tr.append(this.rowGripCell(paper), title, ...(place ? [place] : []), ...tagCells, ...ownCells, count);
       return tr;
     });
     if (this.placeGroupsShown()) {
@@ -1353,7 +1386,7 @@ var TabellifyWorkspace = {
       // the page's own <tbody>; the others are added after it (and removed above on the next
       // render). The header rows are not papers: no grip, no data-paper-id, so drags and
       // Alt+Up/Down skip them.
-      const columns = 2 + (this.tablePlaces ? 1 : 0) + this.headerShape(groups).tagCount + 1;
+      const columns = 2 + (this.tablePlaces ? 1 : 0) + this.headerShape(groups).tagCount + own.length + 1;
       const table = this.el("tabellify-items-table");
       this.placeRuns(shown).forEach((run, i) => {
         const section = i === 0 ? body : this.html("tbody", "tabellify-place-group");
@@ -1363,6 +1396,7 @@ var TabellifyWorkspace = {
     } else {
       body.append(...rows);
     }
+    if (ownFocus) this.ownCellElement(ownFocus.paperId, ownFocus.columnId)?.querySelector("button")?.focus();
     // F007a (spec Q7): the library can change while the modal is open (other Zotero tabs
     // stay usable), so its copy follows the new snapshot; its "Export CSV" then matches.
     // F007b: only in draft mode; a saved table does not show the page table.
@@ -1789,6 +1823,12 @@ var TabellifyWorkspace = {
     // F007b: the ordering rules live in the saved-tables model (orderPapers), so the page
     // and a saved table's live view always sort the same way.
     const keys = this.monitorData?.keys;
+    // F009: sorted by one of the user's own columns.
+    const ownId = TabellifyCustomColumns.sortKeyColumn(this.sortKey);
+    const ownIndex = ownId === null ? -1 : this.ownColumns().findIndex((c) => c.id === ownId);
+    if (ownIndex >= 0) {
+      return TabellifyCustomColumns.sortPapers(papers, this.ownColumns()[ownIndex], ownIndex, this.sortDirection);
+    }
     return TabellifySavedTables.orderPapers(
       papers,
       { key: this.sortKey, direction: this.sortDirection },
@@ -1825,13 +1865,15 @@ var TabellifyWorkspace = {
    *   sit in the first row and there are no group headers.
    * - `twoRows`: a group header row above a tag header row.
    * Neither (no tag columns at all): one row with only the fixed cells.
+   * F009: own columns have a header of their own above them, so there are two rows then.
    * @param {Array<{ id: string, tags: string[] }>} groups
+   * @param {number} [own]  How many own columns the table shows
    * @returns {{ oneRow: boolean, twoRows: boolean, tagCount: number }}
    */
-  headerShape(groups) {
-    const oneRow = groups.length > 0 && groups.every((g) => this.isUngrouped(g));
+  headerShape(groups, own = 0) {
+    const oneRow = own === 0 && groups.length > 0 && groups.every((g) => this.isUngrouped(g));
     const tagCount = groups.reduce((n, g) => n + g.tags.length, 0);
-    return { oneRow, twoRows: tagCount > 0 && !oneRow, tagCount };
+    return { oneRow, twoRows: (tagCount > 0 || own > 0) && !oneRow, tagCount };
   },
 
   /**
@@ -2003,7 +2045,8 @@ var TabellifyWorkspace = {
    */
   viewTableRows(view, texts) {
     const groups = view.groups;
-    const { oneRow, twoRows } = this.headerShape(groups);
+    const own = view.ownColumns ?? []; // F009
+    const { oneRow, twoRows } = this.headerShape(groups, own.length);
     const top = this.html("tr");
     const second = this.html("tr");
     const fixed = (className, text) => {
@@ -2040,6 +2083,12 @@ var TabellifyWorkspace = {
         (oneRow ? top : second).append(th);
       });
     }
+    if (own.length > 0) {
+      const { group, headers } = this.ownHeaders(own);
+      top.append(group);
+      second.append(...headers);
+      for (const [i, th] of headers.entries()) th.textContent = own[i].name;
+    }
     const count = fixed("tabellify-col-count", texts.count);
     count.title = texts.countLabel;
     count.setAttribute("aria-label", texts.countLabel);
@@ -2050,12 +2099,13 @@ var TabellifyWorkspace = {
       const tr = this.html("tr");
       tr.classList.toggle("tabellify-row-alt", stripes[index]);
       const { title, place, tagCells, count: countCell } = this.paperCells(paper, groups, view.counting, null, places);
-      tr.append(title, ...(place ? [place] : []), ...tagCells, countCell);
+      const ownCells = own.map((column, i) => this.ownCell(column, paper.own?.[i] ?? "", i === 0, false));
+      tr.append(title, ...(place ? [place] : []), ...tagCells, ...ownCells, countCell);
       return tr;
     });
     let sections = null;
     if (places && view.groupRows === true) {
-      const columns = 1 + 1 + this.headerShape(groups).tagCount + 1;
+      const columns = 1 + 1 + this.headerShape(groups).tagCount + own.length + 1;
       sections = this.placeRuns(view.papers).map((run) => {
         const section = this.html("tbody", "tabellify-place-group");
         section.append(this.placeGroupRow(run, columns), ...body.slice(run.start, run.start + run.count));
@@ -2082,16 +2132,18 @@ var TabellifyWorkspace = {
    */
   renderTableHeader(groups) {
     // F011: the Subcollection column is part of the shape too.
-    const signature = JSON.stringify([this.tablePlaces, groups.map((g) => [g.id, g.run ?? null, g.name, g.tags])]);
+    const own = this.ownColumns(); // F009
+    const signature = JSON.stringify([this.tablePlaces, own.map((c) => [c.id, c.name]), groups.map((g) => [g.id, g.run ?? null, g.name, g.tags])]);
     if (signature === this.headerSignature) return;
     this.headerSignature = signature;
     const groupRow = this.el("tabellify-items-group-row");
     const tagRow = this.el("tabellify-items-tag-row");
     const countHeader = this.el("tabellify-items-count-header");
     for (const th of groupRow.querySelectorAll("th[data-group-id]")) th.remove();
+    for (const th of groupRow.querySelectorAll("th.tabellify-own-group")) th.remove();
     tagRow.replaceChildren();
     // One or two header rows: the rule is shared with the "View table" copy (F007a).
-    const { oneRow, twoRows, tagCount } = this.headerShape(groups);
+    const { oneRow, twoRows, tagCount } = this.headerShape(groups, own.length);
     // <col> elements: with `table-layout: fixed` the column widths come from them
     // (workspace.css), because the first header row has cells that span several columns.
     const cols = [this.html("col", "tabellify-col-grip"), this.html("col", "tabellify-col-title")];
@@ -2137,6 +2189,18 @@ var TabellifyWorkspace = {
         cols.push(this.html("col", "tabellify-col-tag"));
       });
     }
+    if (own.length > 0) {
+      const { group, headers } = this.ownHeaders(own);
+      groupRow.insertBefore(group, countHeader);
+      headers.forEach((th, i) => {
+        const button = this.html("button", "tabellify-sort");
+        button.dataset.sort = TabellifyCustomColumns.sortKey(own[i].id);
+        button.textContent = own[i].name; // the user's text: plain text only (see SECURITY)
+        th.append(button);
+        cols.push(this.html("col", "tabellify-col-own"));
+      });
+      tagRow.append(...headers);
+    }
     cols.push(this.html("col", "tabellify-col-count"));
     this.el("tabellify-items-cols").replaceChildren(...cols);
     // Without a second header row the fixed cells span one row.
@@ -2145,6 +2209,7 @@ var TabellifyWorkspace = {
     // A CSS custom property (variable): workspace.css makes the table at least wide enough
     // for this many tag columns; the page then scrolls sideways instead of squeezing them.
     this.el("tabellify-items-table").style.setProperty("--tabellify-tag-columns", String(tagCount));
+    this.el("tabellify-items-table").style.setProperty("--tabellify-own-columns", String(own.length));
   },
 
   /**
@@ -2821,6 +2886,10 @@ var TabellifyWorkspace = {
    */
   onTableKeydown: (event) => {
     const W = TabellifyWorkspace;
+    if (W.ownEdit && event.target === W.ownEdit.input) {
+      W.onOwnEditKeydown(event);
+      return;
+    }
     if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const grip = event.target.closest?.(".tabellify-grip");
     if (!grip || !W.monitorData) return;
@@ -2882,6 +2951,9 @@ var TabellifyWorkspace = {
     const button = event.target.closest?.("button[data-action]");
     if (!button) return;
     switch (button.dataset.action) {
+      case "own-columns": // F009
+        W.openColumns();
+        break;
       case "manual-order":
         if (!W.currentManualOrder()) return;
         W.sortKey = TabellifyTableLayout.MANUAL;
@@ -3257,6 +3329,13 @@ var TabellifyWorkspace = {
    */
   onTableClick: (event) => {
     const W = TabellifyWorkspace;
+    // F009: anywhere in a cell of an own column opens its editor (a click inside an open
+    // editor stays there).
+    const ownCell = event.target.closest?.("td[data-own]");
+    if (ownCell && W.monitorData) {
+      if (W.ownEdit?.cell !== ownCell) W.openOwnEdit(Number(ownCell.closest("tr").dataset.paperId), ownCell.dataset.own);
+      return;
+    }
     const button = event.target.closest?.("button[data-sort]");
     if (!button || !W.monitorData) return;
     const key = button.dataset.sort;
@@ -4166,13 +4245,18 @@ var TabellifyWorkspace = {
         subcollection: this.text("tabellify-column-subcollection"),
         // F006d: before the page of a highlight's text (used only while cells show text).
         page: this.text("tabellify-cell-page"),
+        // F009: above the user's own columns, and the two values of a yes/no column.
+        own: this.text("tabellify-own-heading"),
+        yes: this.text("tabellify-own-yes"),
+        no: this.text("tabellify-own-no"),
       };
       const shown = view ?? this.pageView();
       const file = xlsx ? TabellifyXlsx.build(shown, labels) : TabellifyCsv.build(shown, labels);
       const stats = file.stats;
       this.log(
         `export: ${xlsx ? "Excel" : "CSV"} built: ${stats.papers} paper(s), ${stats.tagColumns} tag column(s), ` +
-        `${stats.groups} group(s), ${stats.headerRows} header row(s)` + (xlsx ? `, ${stats.cut} cell(s) cut` : ""),
+        `${stats.groups} group(s), ${stats.headerRows} header row(s)` +
+        (stats.ownColumns ? `, ${stats.ownColumns} own column(s)` : "") + (xlsx ? `, ${stats.cut} cell(s) cut` : ""),
       );
       // Today's LOCAL date (getMonth() counts from 0, hence + 1).
       const d = new Date();
@@ -4232,6 +4316,7 @@ var TabellifyWorkspace = {
     return {
       groups: this.tableGroups, papers: this.tableRows, counting: this.tableCounting,
       subcollectionColumn: this.tablePlaces, groupRows: this.placeGroupsShown(),
+      ownColumns: this.ownColumns(), // F009
     };
   },
 
@@ -4521,6 +4606,7 @@ var TabellifyWorkspace = {
     this.el("tabellify-view-heading").textContent = this.text(saved ? "tabellify-view-heading-saved" : "tabellify-view-heading");
     this.el("tabellify-view-note").hidden = saved;
     // F006d: say before "Save table" that the text is not kept.
+    this.el("tabellify-view-own-note").hidden = saved || this.ownColumns().length === 0; // F009
     this.el("tabellify-view-cells-note").hidden = saved || this.cellContent === TabellifyCellContent.PRESENCE;
     this.el("tabellify-view-save").textContent = this.text(saved ? "tabellify-view-save-changes" : "tabellify-view-save");
     this.renderViewMeta();
@@ -5358,7 +5444,10 @@ var TabellifyWorkspace = {
       selection: this.currentSelection(),
       codebookId: this.codebook?.codebooks?.[0]?.id ?? "c1",
       columnLayout: this.columnLayout,
-      sort: { key: this.sortKey, direction: this.sortDirection },
+      // F009: a saved table does not have the own columns yet, so it cannot sort by one.
+      sort: TabellifyCustomColumns.sortKeyColumn(this.sortKey) === null
+        ? { key: this.sortKey, direction: this.sortDirection }
+        : { ...TabellifyTagMonitor.DEFAULT_SORT },
       // The order AS SHOWN, so papers added after the manual order was made keep their place.
       manualOrder: manual ? this.tableRows.map(keyOf) : null,
       countItemTags: this.countItemTags,
@@ -5513,6 +5602,9 @@ var TabellifyWorkspace = {
    * (lifecycle symmetry).
    */
   onUnload: () => {
+    // F009: start saving a value still being typed. Best effort: whether Gecko lets the write
+    // finish once this page is gone is not verified (spec F009, smoke test).
+    TabellifyWorkspace.commitOwnEdit();
     // F008: an export whose save dialog is open now writes nothing (spec Q13).
     TabellifyWorkspace.unloaded = true;
     TabellifyWorkspace.unregisterMonitorObserver("workspace closed");
@@ -5529,6 +5621,12 @@ var TabellifyWorkspace = {
     table?.removeEventListener("drop", TabellifyWorkspace.onTableDrop);
     table?.removeEventListener("dragend", TabellifyWorkspace.onTableDragEnd);
     table?.removeEventListener("keydown", TabellifyWorkspace.onTableKeydown);
+    table?.removeEventListener("focusout", TabellifyWorkspace.onTableFocusout);
+    const columnsDialog = TabellifyWorkspace.el("tabellify-columns-dialog");
+    columnsDialog?.removeEventListener("click", TabellifyWorkspace.onColumnsClick);
+    columnsDialog?.removeEventListener("change", TabellifyWorkspace.onColumnsChange);
+    columnsDialog?.removeEventListener("keydown", TabellifyWorkspace.onColumnsKeydown);
+    columnsDialog?.removeEventListener("close", TabellifyWorkspace.onColumnsClose);
     TabellifyWorkspace.el("tabellify-table-toolbar")
       ?.removeEventListener("click", TabellifyWorkspace.onToolbarClick);
     TabellifyWorkspace.el("tabellify-export-csv")
@@ -5568,12 +5666,642 @@ var TabellifyWorkspace = {
     window.removeEventListener("unload", TabellifyWorkspace.onUnload);
   },
 
+  // ---------------------------------------------------------------------------------------
+  // Feature 009: your own columns (spec docs/features/009-custom-columns.md, ADR-0029).
+  // columns.json is read and written ONLY by columns-store.js; the rules are pure logic in
+  // custom-columns-model.js. Nothing is written to the Zotero library. Debug Output: counts
+  // and outcomes only, never a column name, a choice, a value, an item key or a path.
+  //
+  // Saving: an edit changes `ownData` at once (the cell shows it) and joins `ownOps`, the
+  // list of edits not yet on disk. flushOwn() writes until that list is empty. If another
+  // Tabellify tab saved first, the file is read again and the waiting edits are done again on
+  // top of it, so neither tab loses anything.
+  // ---------------------------------------------------------------------------------------
+
+  /** Fluent IDs shown from JavaScript, formatted once in initOwnColumns(). */
+  OWN_STRINGS: [
+    "tabellify-own-heading",
+    "tabellify-own-yes",
+    "tabellify-own-no",
+    "tabellify-own-empty",
+    "tabellify-own-misfit",
+    "tabellify-own-type-text",
+    "tabellify-own-type-number",
+    "tabellify-own-type-choice",
+    "tabellify-own-type-yesno",
+    "tabellify-own-none",
+    "tabellify-own-add",
+    "tabellify-own-save",
+    "tabellify-own-up",
+    "tabellify-own-down",
+    "tabellify-own-edit",
+    "tabellify-own-delete",
+    "tabellify-own-delete-confirm",
+    "tabellify-own-delete-cancel",
+    "tabellify-own-load-error",
+    "tabellify-own-newer",
+    "tabellify-own-save-error",
+    "tabellify-own-too-large",
+    "tabellify-own-conflict",
+    "tabellify-own-error-name-empty",
+    "tabellify-own-error-name-taken",
+    "tabellify-own-error-choices-empty",
+    "tabellify-own-error-limit-columns",
+    "tabellify-own-error-limit-choices",
+    "tabellify-own-error-number",
+    "tabellify-own-error-choice",
+    "tabellify-own-error-gone",
+  ],
+
+  /** The columns and values as shown (with edits not yet on disk), or null. */
+  ownData: null,
+
+  /** "loading" until the first load; then "ok", "invalid" or "newer" (never overwritten). */
+  ownState: "loading",
+
+  /** Full path of columns.json (shown with problems; never logged). */
+  ownPath: "",
+
+  /** The revision on disk that `ownData` builds on. */
+  ownRevision: 0,
+
+  /**
+   * Edits not yet on disk, oldest first. `run(data, id)` does the edit again on other data;
+   * `id` is the column it is about; `adds` marks the edit that created that column.
+   * @type {Array<{ run: (data: object, id: string) => object, id: string, adds?: boolean }>}
+   */
+  ownOps: [],
+
+  /** The running save (a Promise), or null. */
+  ownSaving: null,
+
+  /** File functions and folder (set in initOwnColumns; tests set fakes). */
+  ownFs: null,
+  ownDir: "",
+
+  /**
+   * The open cell editor, or null.
+   * @type {{ paperId: number, columnId: string, cell: Element, input: Element } | null}
+   */
+  ownEdit: null,
+
+  /** renderMonitor() was asked for while an editor was open. */
+  ownRenderPending: false,
+
+  /** The dialog: the column in the form (null = a new one) and the one asking "Delete?". */
+  columnsEditId: null,
+  columnsDeleteId: null,
+
+  /** The own columns, in order ([] before the file is loaded or when it has a problem). */
+  ownColumns() {
+    return this.ownData?.columns ?? [];
+  },
+
+  /** Start-up; never throws. A missing columns.json just means "no own columns yet". */
+  async initOwnColumns() {
+    try {
+      await Zotero.initializationPromise;
+      await this.formatStrings(this.OWN_STRINGS);
+      this.ownFs = TabellifyColumnsStore.platformFs();
+      this.ownDir = TabellifyCodebookStore.dataDir();
+      await this.loadOwnColumns();
+    } catch (e) {
+      this.ownData = null;
+      this.ownState = "invalid";
+      this.log("own columns: could not load (invalid); editing off");
+      Zotero.logError(e);
+    }
+  },
+
+  /** Read columns.json and draw the table again. */
+  async loadOwnColumns() {
+    const result = await TabellifyColumnsStore.load(this.ownFs, this.ownDir);
+    if (this.unloaded) return;
+    this.useOwnFile(result);
+    this.log(this.ownState === "ok"
+      ? `own columns: loaded ${this.ownColumns().length} column(s)`
+      : `own columns: could not load (${this.ownState}); editing off`);
+    this.renderMonitor();
+  },
+
+  /** Take over what the store read: the data, or the problem (shown above the table). */
+  useOwnFile(result) {
+    this.ownPath = result.path;
+    this.ownState = result.status;
+    this.ownData = result.status === "ok" ? result.data : null;
+    this.ownRevision = this.ownData?.revision ?? 0;
+    this.showOwnProblem();
+  },
+
+  /** @returns {boolean} true when columns.json could not be loaded (and the line says so) */
+  showOwnProblem() {
+    if (this.ownState !== "invalid" && this.ownState !== "newer") return false;
+    this.showOwnStatus(this.ownState === "newer" ? "tabellify-own-newer" : "tabellify-own-load-error", this.ownPath);
+    return true;
+  },
+
+  /**
+   * The message line above the table (null hides it). `detail` (a path or a typed value) goes
+   * into <code> as plain text.
+   */
+  showOwnStatus(id, detail = "") {
+    if (this.unloaded) return;
+    this.el("tabellify-own-status").hidden = id === null;
+    this.el("tabellify-own-status-text").textContent = id === null ? "" : this.text(id);
+    this.el("tabellify-own-status-detail").textContent = detail;
+    this.el("tabellify-own-status-detail").hidden = detail === "";
+  },
+
+  /** A paper's key in columns.json: "<libraryID>/<itemKey>". */
+  ownPaperKey(paperId) {
+    const data = this.monitorData;
+    const libraryID = data?.libraryID ?? TabellifySelection.libraryOfSelection(this.currentSelection());
+    return `${libraryID}/${data?.keys?.get(paperId)}`;
+  },
+
+  /**
+   * Do one edit now and start saving it.
+   * @param {{ run: Function, id: string, adds?: boolean }} op
+   * @returns {{ ok: boolean, error?: string, changed?: boolean, id?: string }}
+   */
+  applyOwn(op) {
+    if (this.ownState !== "ok") return { ok: false, error: TabellifyCustomColumns.ERR.gone };
+    const edit = op.run(this.ownData, op.id);
+    if (!edit.ok || edit.changed === false) return edit;
+    this.ownData = edit.data;
+    if (op.adds) op.id = edit.id;
+    this.ownOps.push(op);
+    this.flushOwn();
+    return edit;
+  },
+
+  /** Write the waiting edits (one save at a time). Never rejects. */
+  flushOwn() {
+    this.ownSaving ??= this.runOwnSaves();
+    return this.ownSaving;
+  },
+
+  async runOwnSaves() {
+    let reloads = 0;
+    let lost = 0;
+    let problem = false;
+    while (this.ownOps.length > 0 && this.ownState === "ok") {
+      const sent = this.ownOps.length;
+      let result;
+      try {
+        result = await TabellifyColumnsStore.saveData(this.ownFs, this.ownDir, this.ownData, this.ownRevision);
+      } catch (e) {
+        result = { status: "error", error: e };
+      }
+      if (result.status === "saved") {
+        this.ownOps.splice(0, sent);
+        this.ownRevision = result.data.revision;
+        continue;
+      }
+      if (result.status === "conflict" && reloads < 3) {
+        reloads += 1;
+        lost += await this.rebaseOwn();
+        continue;
+      }
+      // Not written. The edits stay in `ownOps`, so the next edit tries again.
+      problem = true;
+      this.log(`own columns: not saved (${result.tooLarge ? "file too large" : result.error?.name ?? result.status})`);
+      Zotero.logError(result.error ?? new Error("Tabellify: own columns not saved"));
+      this.showOwnStatus(result.tooLarge ? "tabellify-own-too-large" : "tabellify-own-save-error", this.ownPath);
+      break;
+    }
+    // No `await` between the loop's last check and this line, so no edit can slip through.
+    this.ownSaving = null;
+    if (!problem && this.ownState === "ok") {
+      this.showOwnStatus(lost > 0 ? "tabellify-own-conflict" : null);
+      this.log(`own columns: saved (revision ${this.ownRevision})${lost > 0 ? `, ${lost} edit(s) no longer possible` : ""}`);
+    }
+  },
+
+  /**
+   * Another tab changed the file: read it again and do the waiting edits on top of it.
+   * @returns {Promise<number>}  How many edits were no longer possible (their column is gone)
+   */
+  async rebaseOwn() {
+    const result = await TabellifyColumnsStore.load(this.ownFs, this.ownDir);
+    if (result.status !== "ok") {
+      this.log(`own columns: the file can no longer be used (${result.status}); editing off`);
+      this.useOwnFile(result);
+      this.closeOwnEditor();
+      if (!this.unloaded) this.renderMonitor();
+      return 0;
+    }
+    let data = result.data;
+    let lost = 0;
+    // A column added here may get another id, because the other tab may have used this one.
+    const newIds = new Map();
+    const kept = [];
+    for (const op of this.ownOps) {
+      const edit = op.run(data, newIds.get(op.id) ?? op.id);
+      if (!edit.ok) {
+        lost += 1;
+        continue;
+      }
+      if (op.adds) newIds.set(op.id, edit.id);
+      op.id = newIds.get(op.id) ?? op.id;
+      data = edit.data;
+      kept.push(op);
+    }
+    this.ownData = data;
+    this.ownRevision = result.data.revision;
+    this.ownOps = kept;
+    if (this.ownEdit) this.ownEdit.columnId = newIds.get(this.ownEdit.columnId) ?? this.ownEdit.columnId;
+    this.log(`own columns: changed in another tab; ${kept.length} edit(s) done again`);
+    if (!this.unloaded) {
+      this.renderMonitor();
+      if (this.el("tabellify-columns-dialog").open) this.renderColumnsList();
+    }
+    return lost;
+  },
+
+  /**
+   * The header cells of the own columns: one over all of them ("Your columns") and one empty
+   * cell per column. Shared by the page table and the "View table" copy.
+   * @param {object[]} own
+   * @returns {{ group: Element, headers: Element[] }}
+   */
+  ownHeaders(own) {
+    const group = this.html("th", "tabellify-col-group tabellify-group-start tabellify-own-group");
+    group.setAttribute("scope", "colgroup");
+    group.colSpan = own.length;
+    group.textContent = this.text("tabellify-own-heading");
+    const headers = own.map((column, i) => {
+      const th = this.html("th", "tabellify-col-own");
+      if (i === 0) th.classList.add("tabellify-group-start");
+      th.setAttribute("scope", "col");
+      return th;
+    });
+    return { group, headers };
+  },
+
+  /**
+   * One cell of an own column. On the page (`editable`) the value is a button that opens the
+   * editor, so Enter and screen readers work; in the "View table" copy it is plain text.
+   */
+  ownCell(column, value, first, editable) {
+    const cell = this.html("td", "tabellify-col-own");
+    if (first) cell.classList.add("tabellify-group-start");
+    if (editable) cell.dataset.own = column.id;
+    this.fillOwnCell(cell, column, value, editable);
+    return cell;
+  },
+
+  fillOwnCell(cell, column, value, editable) {
+    const text = TabellifyCustomColumns.display(column, value, {
+      yes: this.text("tabellify-own-yes"), no: this.text("tabellify-own-no"),
+    });
+    // A value typed before the type changed stays, and is marked.
+    const misfit = !TabellifyCustomColumns.fits(column, value);
+    cell.classList.toggle("tabellify-own-misfit", misfit);
+    cell.classList.toggle("tabellify-own-number", column.type === "number");
+    cell.title = misfit ? this.text("tabellify-own-misfit") : "";
+    if (!editable) {
+      cell.textContent = text; // the user's own text: plain text only (see SECURITY)
+      return;
+    }
+    const button = this.html("button", "tabellify-own-value");
+    button.textContent = text;
+    button.setAttribute("aria-label", `${column.name}: ${text === "" ? this.text("tabellify-own-empty") : text}`);
+    cell.replaceChildren(button);
+  },
+
+  /** The page table's cell of a paper and an own column, or null. */
+  ownCellElement(paperId, columnId) {
+    for (const cell of this.el("tabellify-items-table").querySelectorAll("tbody td[data-own]")) {
+      if (cell.dataset.own === columnId && Number(cell.closest("tr").dataset.paperId) === paperId) return cell;
+    }
+    return null;
+  },
+
+  /** Which own cell has the keyboard focus, so a redraw can give it back. */
+  ownCellFocus() {
+    const cell = document.activeElement?.closest?.("td[data-own]");
+    return cell ? { paperId: Number(cell.closest("tr").dataset.paperId), columnId: cell.dataset.own } : null;
+  },
+
+  /** Open the editor of one cell: a list for choice and yes/no, else a text box. */
+  openOwnEdit(paperId, columnId) {
+    if (this.showOwnProblem()) return;
+    this.commitOwnEdit();
+    const column = TabellifyCustomColumns.column(this.ownData, columnId);
+    const cell = this.ownCellElement(paperId, columnId);
+    if (!column || !cell) return;
+    const value = TabellifyCustomColumns.value(this.ownData, this.ownPaperKey(paperId), columnId);
+    let input;
+    if (column.type === "choice" || column.type === "yesno") {
+      input = this.html("select", "tabellify-own-input");
+      const values = ["", ...(column.type === "yesno" ? ["yes", "no"] : column.choices)];
+      if (!values.includes(value)) values.push(value); // a value that no longer fits stays
+      for (const v of values) {
+        const option = this.html("option");
+        option.value = v;
+        option.textContent = TabellifyCustomColumns.display(column, v, {
+          yes: this.text("tabellify-own-yes"), no: this.text("tabellify-own-no"),
+        });
+        input.append(option);
+      }
+    } else {
+      input = this.html("input", "tabellify-own-input");
+      input.setAttribute("type", "text");
+      input.setAttribute("maxlength", String(TabellifyCustomColumns.LIMITS.value));
+      if (column.type === "number") input.setAttribute("inputmode", "decimal");
+    }
+    input.value = value;
+    input.setAttribute("aria-label", column.name);
+    cell.replaceChildren(input);
+    this.ownEdit = { paperId, columnId, cell, input };
+    input.focus();
+    if (input.localName === "input") input.select();
+  },
+
+  /** Keys in the editor: Enter saves, Esc puts the old value back. */
+  onOwnEditKeydown(event) {
+    if (event.isComposing) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      const { paperId, columnId } = this.ownEdit;
+      this.closeOwnEditor();
+      this.focusOwnCell(paperId, columnId);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const { paperId, columnId } = this.ownEdit;
+      if (this.commitOwnEdit(true)) this.focusOwnCell(paperId, columnId);
+    }
+  },
+
+  focusOwnCell(paperId, columnId) {
+    this.ownCellElement(paperId, columnId)?.querySelector("button")?.focus();
+  },
+
+  /** "focusout" on the table: leaving the editor saves it. */
+  onTableFocusout: (event) => {
+    const W = TabellifyWorkspace;
+    if (W.ownEdit && event.target === W.ownEdit.input) W.commitOwnEdit();
+  },
+
+  /**
+   * Save the open editor's value (nothing to do without one).
+   * @param {boolean} [stay]  True for Enter: a refused value keeps the editor open. Leaving
+   *   the cell with one closes it, and the message names what was typed.
+   * @returns {boolean} true when the value was taken
+   */
+  commitOwnEdit(stay = false) {
+    const edit = this.ownEdit;
+    if (!edit) return true;
+    const typed = String(edit.input.value ?? "");
+    const paperKey = this.ownPaperKey(edit.paperId);
+    const result = this.applyOwn({
+      id: edit.columnId, run: (data, id) => TabellifyCustomColumns.setValue(data, paperKey, id, typed),
+    });
+    if (!result.ok) {
+      this.showOwnStatus(result.error, typed);
+      if (stay) {
+        edit.input.setAttribute("aria-invalid", "true");
+        return false;
+      }
+    } else if (result.changed === false && this.ownOps.length === 0) {
+      this.showOwnStatus(null);
+    }
+    this.closeOwnEditor();
+    return result.ok;
+  },
+
+  /**
+   * Close the editor and show the stored value in its cell. The row keeps its place even when
+   * the table is sorted by this column: rows that jump while you type are hard to follow.
+   */
+  closeOwnEditor() {
+    const edit = this.ownEdit;
+    if (!edit) return;
+    this.ownEdit = null; // first: removing the focused input can fire "focusout"
+    const index = this.ownColumns().findIndex((c) => c.id === edit.columnId);
+    if (index >= 0 && this.monitorData) {
+      const value = TabellifyCustomColumns.value(this.ownData, this.ownPaperKey(edit.paperId), edit.columnId);
+      this.fillOwnCell(edit.cell, this.ownColumns()[index], value, true);
+      // What the exports and "View table" use.
+      const row = this.tableRows.find((p) => p.id === edit.paperId);
+      if (row?.own) row.own[index] = value;
+    }
+    if (this.ownRenderPending) {
+      this.ownRenderPending = false;
+      if (!this.unloaded) this.renderMonitor();
+    }
+  },
+
+  // ----- The dialog "Your columns" -----
+
+  /** Open the dialog with an empty form. */
+  openColumns() {
+    const dialog = this.el("tabellify-columns-dialog");
+    if (dialog.open || this.ownState !== "ok") {
+      this.showOwnProblem();
+      return;
+    }
+    this.columnsDeleteId = null;
+    this.fillColumnsForm(null);
+    this.renderColumnsList();
+    this.showColumnsStatus(null);
+    try {
+      dialog.showModal();
+    } catch (e) {
+      this.log("own columns: could not open the dialog");
+      Zotero.logError(e);
+      return;
+    }
+    this.el("tabellify-columns-name").focus();
+  },
+
+  showColumnsStatus(id) {
+    const status = this.el("tabellify-columns-status");
+    status.hidden = id === null;
+    status.textContent = id === null ? "" : this.text(id);
+  },
+
+  /** Put a column (or nothing: a new one) into the form. */
+  fillColumnsForm(id) {
+    const column = id === null ? null : TabellifyCustomColumns.column(this.ownData, id);
+    this.columnsEditId = column ? id : null;
+    this.el("tabellify-columns-name").value = column?.name ?? "";
+    this.el("tabellify-columns-type").value = column?.type ?? "text";
+    this.el("tabellify-columns-choices").value = (column?.choices ?? []).join("\n");
+    this.el("tabellify-columns-choices-row").hidden = column?.type !== "choice";
+    this.el("tabellify-columns-submit").textContent = this.text(column ? "tabellify-own-save" : "tabellify-own-add");
+    this.el("tabellify-columns-cancel-edit").hidden = !column;
+  },
+
+  /** The list of columns: name, type, and Up / Down / Edit / Delete (or the delete question). */
+  renderColumnsList() {
+    const columns = this.ownColumns();
+    const empty = this.el("tabellify-columns-none");
+    empty.hidden = columns.length > 0;
+    empty.textContent = this.text("tabellify-own-none");
+    this.el("tabellify-columns-list").replaceChildren(...columns.map((column, index) => {
+      const li = this.html("li", "tabellify-columns-item");
+      li.dataset.columnId = column.id; // our own checked id ("u<number>")
+      const label = this.html("span", "tabellify-columns-label");
+      const name = this.html("span", "tabellify-columns-item-name");
+      name.textContent = column.name;
+      const type = this.html("span", "tabellify-columns-item-type");
+      type.textContent = this.text(`tabellify-own-type-${column.type}`);
+      label.append(name, type);
+      const button = (action, disabled = false) => {
+        const b = this.actionButton(action, `tabellify-own-${action}`, null);
+        b.setAttribute("aria-label", `${this.text(`tabellify-own-${action}`)}: ${column.name}`);
+        b.disabled = disabled;
+        return b;
+      };
+      const actions = this.html("span", "tabellify-columns-item-actions");
+      if (this.columnsDeleteId === column.id) {
+        const question = this.html("span", "tabellify-columns-question");
+        this.setCountText(question, "tabellify-own-delete-question", TabellifyCustomColumns.valueCount(this.ownData, column.id));
+        actions.append(question, button("delete-confirm"), button("delete-cancel"));
+      } else {
+        actions.append(button("up", index === 0), button("down", index === columns.length - 1), button("edit"), button("delete"));
+      }
+      li.append(label, actions);
+      return li;
+    }));
+  },
+
+  /** Focus a button of one list entry (found by comparing, never by a selector with its id). */
+  focusColumnsButton(id, ...actions) {
+    const li = [...this.el("tabellify-columns-list").children].find((item) => item.dataset.columnId === id);
+    const buttons = [...(li?.querySelectorAll("button") ?? [])];
+    const target = actions.map((a) => buttons.find((b) => b.dataset.action === a && !b.disabled)).find(Boolean);
+    (target ?? this.el("tabellify-columns-name")).focus();
+  },
+
+  /** Clicks in the dialog. */
+  onColumnsClick: (event) => {
+    const W = TabellifyWorkspace;
+    const button = event.target?.closest?.("button[data-action]");
+    if (!button || button.disabled) return;
+    const id = button.closest("li")?.dataset.columnId ?? null;
+    const M = TabellifyCustomColumns;
+    switch (button.dataset.action) {
+      case "submit":
+        W.submitColumn();
+        break;
+      case "cancel-edit":
+        W.fillColumnsForm(null);
+        W.showColumnsStatus(null);
+        W.el("tabellify-columns-name").focus();
+        break;
+      case "close":
+        W.el("tabellify-columns-dialog").close();
+        break;
+      case "up":
+      case "down": {
+        const delta = button.dataset.action === "up" ? -1 : 1;
+        W.changeColumns({ id, run: (data, c) => M.moveColumn(data, c, delta) }, "moved");
+        W.focusColumnsButton(id, button.dataset.action, delta === -1 ? "down" : "up");
+        break;
+      }
+      case "edit":
+        W.fillColumnsForm(id);
+        W.showColumnsStatus(null);
+        W.el("tabellify-columns-name").focus();
+        break;
+      case "delete":
+        W.columnsDeleteId = id;
+        W.renderColumnsList();
+        W.focusColumnsButton(id, "delete-cancel"); // the safe choice
+        break;
+      case "delete-cancel":
+        W.columnsDeleteId = null;
+        W.renderColumnsList();
+        W.focusColumnsButton(id, "delete");
+        break;
+      case "delete-confirm":
+        W.columnsDeleteId = null;
+        if (W.columnsEditId === id) W.fillColumnsForm(null);
+        W.changeColumns({ id, run: (data, c) => M.deleteColumn(data, c) }, "deleted");
+        W.el("tabellify-columns-name").focus();
+        break;
+    }
+  },
+
+  /** Add the column in the form, or save its changes. */
+  submitColumn() {
+    const M = TabellifyCustomColumns;
+    const form = {
+      name: String(this.el("tabellify-columns-name").value ?? ""),
+      type: String(this.el("tabellify-columns-type").value ?? "text"),
+      choices: String(this.el("tabellify-columns-choices").value ?? ""),
+    };
+    const id = this.columnsEditId;
+    const ok = id === null
+      ? this.changeColumns({ id: "new", adds: true, run: (data) => M.addColumn(data, form) }, "added")
+      : this.changeColumns({ id, run: (data, c) => M.updateColumn(data, c, form) }, "changed");
+    // Ready for the next column; after a refusal the form stays as it is.
+    if (ok) this.fillColumnsForm(null);
+    this.el("tabellify-columns-name").focus();
+  },
+
+  /** Do one edit of the columns, then draw the list and the table again. */
+  changeColumns(op, what) {
+    const edit = this.applyOwn(op);
+    this.showColumnsStatus(edit.ok ? null : edit.error);
+    if (edit.ok) this.log(`own columns: one ${what}; now ${this.ownColumns().length}`);
+    this.renderColumnsList();
+    this.renderMonitor();
+    return edit.ok;
+  },
+
+  /** The Type list: the choices box is only for "choice". */
+  onColumnsChange: (event) => {
+    if (event.target?.id !== "tabellify-columns-type") return;
+    TabellifyWorkspace.el("tabellify-columns-choices-row").hidden = event.target.value !== "choice";
+  },
+
+  /** Keys: Enter in Name adds the column; Esc closes (or cancels a delete); Tab stays inside. */
+  onColumnsKeydown: (event) => {
+    const W = TabellifyWorkspace;
+    if (event.isComposing) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      if (W.columnsDeleteId !== null) {
+        const id = W.columnsDeleteId;
+        W.columnsDeleteId = null;
+        W.renderColumnsList();
+        W.focusColumnsButton(id, "delete");
+      } else {
+        W.el("tabellify-columns-dialog").close();
+      }
+      return;
+    }
+    if (event.key === "Enter" && event.target?.id === "tabellify-columns-name") {
+      event.preventDefault();
+      W.submitColumn();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const order = [...W.el("tabellify-columns-dialog").querySelectorAll("button, input, select, textarea")]
+      .filter((el) => !el.disabled && !el.hidden && !el.closest("[hidden]"));
+    const edge = event.shiftKey ? order[0] : order[order.length - 1];
+    if (document.activeElement !== edge) return;
+    event.preventDefault();
+    (event.shiftKey ? order[order.length - 1] : order[0])?.focus();
+  },
+
+  /** Closed: the focus goes back to the toolbar's button. */
+  onColumnsClose: () => {
+    TabellifyWorkspace.columnsDeleteId = null;
+    TabellifyWorkspace.el("tabellify-own-columns").focus();
+  },
+
   onLoad: () => {
     // Independent start-ups: the saved table layout (F005c; init() waits for it before the
     // first table), the codebook, the saved tables (F007b) and the F003 collection browser.
     TabellifyWorkspace.layoutLoading = TabellifyWorkspace.initLayout();
     TabellifyWorkspace.initCodebook();
     TabellifyWorkspace.initSavedTables();
+    TabellifyWorkspace.initOwnColumns(); // F009
     TabellifyWorkspace.init();
   },
 };

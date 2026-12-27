@@ -232,7 +232,7 @@ function load() {
   const Zotero = { debug: (m) => debug.push(m), logError: () => {} };
   const sandbox = vm.createContext({ document, Zotero, TextEncoder });
   for (const name of ["codebook-model.js", "codebook-store.js", "tag-script-model.js", "script-suggest-model.js",
-    "tag-monitor-model.js", "selection-model.js", "table-layout-model.js", "regroup-model.js", "saved-tables-model.js", "tables-store.js",
+    "tag-monitor-model.js", "selection-model.js", "table-layout-model.js", "regroup-model.js", "custom-columns-model.js", "columns-store.js", "saved-tables-model.js", "tables-store.js",
     "cell-content-model.js", "csv-model.js", "xlsx-model.js", "csv-export.js", "workspace.js"]) {
     const file = join(contentDir, name);
     vm.runInContext(readFileSync(file, "utf8"), sandbox, { filename: file });
@@ -3968,3 +3968,288 @@ test("006d AC8: Debug Output of a switch names the mode only, never text, titles
   assert.ok(debug.includes("Tabellify: workspace: table: cells show = comments"));
   for (const secret of ["Deaths rose", "main result", "Paper 1", "Mortality"]) assert.ok(!debug.join("\n").includes(secret), secret);
 });
+
+// ---------------------------------------------------------------------------------------
+// Feature 009: your own columns in the table
+// ---------------------------------------------------------------------------------------
+
+const OWN_TEXTS = {
+  "tabellify-own-heading": "Your columns", "tabellify-own-yes": "Yes", "tabellify-own-no": "No", "tabellify-own-empty": "empty",
+  "tabellify-own-misfit": "Does not fit", "tabellify-own-error-number": "Not a number:", "tabellify-own-save-error": "Not saved:",
+  "tabellify-own-conflict": "Left out", "tabellify-own-load-error": "Not loaded:", "tabellify-own-add": "Add column", "tabellify-own-save": "Save changes",
+  "tabellify-own-error-name-empty": "Type a name", "tabellify-own-delete": "Delete",
+};
+const OWN_FILE = "/data/tabellify/columns.json";
+
+/** setup() with a fake columns.json: u1 choice, u2 number, u3 yes/no; Paper 1 has two values. */
+async function ownSetup({ file = undefined, options = {}, failWrite = false } = {}) {
+  const env = setupExport(fakeExportIo(), options);
+  const { W, sandbox, document } = env;
+  Object.assign(W.strings, OWN_TEXTS);
+  const M = sandbox.TabellifyCustomColumns;
+  const start = file ?? {
+    schemaVersion: 1, revision: 3, nextId: 4,
+    columns: [
+      { id: "u1", name: "Design", type: "choice", choices: ["RCT", "Cohort"] },
+      { id: "u2", name: "Size", type: "number" },
+      { id: "u3", name: "Include", type: "yesno" },
+    ],
+    values: { "1/ITEM0101": { u1: "Cohort", u2: "500" }, "1/ITEM0102": { u2: "90", u3: "yes" } },
+  };
+  const files = new Map([[OWN_FILE, typeof start === "string" ? start : JSON.stringify(start)]]);
+  const fs = {
+    files, failWrite, writes: 0,
+    async stat(path) { return { size: files.get(path).length }; },
+    async readJSON(path) { return JSON.parse(files.get(path)); },
+    async writeJSON(path, value) {
+      if (fs.failWrite) throw Object.assign(new Error("full"), { name: "OperationError" });
+      fs.writes += 1;
+      files.set(path, JSON.stringify(value));
+    },
+    async makeDirectory() {},
+    join: (...parts) => parts.join("/"),
+  };
+  W.ownFs = fs;
+  W.ownDir = "/data/tabellify";
+  await W.loadOwnColumns();
+  const onDisk = () => JSON.parse(files.get(OWN_FILE));
+  const cell = (paperId, id) => W.ownCellElement(paperId, id);
+  const type = (paperId, id, value) => { W.onTableClick({ target: cell(paperId, id) }); W.ownEdit.input.value = value; };
+  const press = (k) => { const e = { ...key(k), target: W.ownEdit.input }; W.onTableKeydown(e); return e; };
+  const leave = () => W.onTableFocusout({ target: W.ownEdit.input });
+  const message = () => (document.getElementById("tabellify-own-status").hidden ? null
+    : document.getElementById("tabellify-own-status-text").textContent + document.getElementById("tabellify-own-status-detail").textContent);
+  return { ...env, M, fs, onDisk, cell, type, press, leave, message, d: (id) => document.getElementById(id) };
+}
+const ownTexts = (document) => bodyRows(document).map((tr) => tr.children.filter((c) => c.classList.contains("tabellify-col-own")).map((c) => c.textContent).join("|"));
+
+test("009 AC2: own columns come after the tags and before k/M, under their own header; k/M is unchanged", async () => {
+  const { W, document } = await ownSetup();
+  const head = headerRow(document, "tabellify-items-group-row");
+  assert.equal(head.at(-2).textContent, "Your columns");
+  assert.equal(head.at(-2).colSpan, 3);
+  assert.ok(head.at(-1).classList.contains("tabellify-col-count"));
+  assert.deepEqual(headerRow(document, "tabellify-items-tag-row").map((th) => th.textContent), ["Heat index", "Temperature", "Mortality", "Design", "Size", "Include"]);
+  // The default sort: fewest tags first (Paper 3, Paper 1, Paper 2).
+  assert.deepEqual(rowTitles(document), ["Paper 3", "Paper 1", "Paper 2"]);
+  assert.deepEqual(ownTexts(document), ["||", "Cohort|500|", "|90|Yes"]);
+  assert.deepEqual(bodyRows(document).map((tr) => tr.children.at(-1).textContent), ["0/3", "1/3", "2/3"]);
+  // Drawn again: no second header.
+  W.renderMonitor();
+  assert.equal(headerRow(document, "tabellify-items-group-row").filter((th) => th.textContent === "Your columns").length, 1);
+  assert.equal(document.byId.get("tabellify-items-table").styleProps.get("--tabellify-own-columns"), "3");
+});
+
+test("009 AC2: with only ungrouped tags the header has two rows, and one again without own columns", async () => {
+  const { W, document, M } = await ownSetup({ options: { groups: [], ungrouped: ["age"] } });
+  assert.deepEqual(headerRow(document, "tabellify-items-tag-row").map((th) => th.textContent), ["age", "Design", "Size", "Include"]);
+  assert.equal(document.byId.get("tabellify-items-tag-row").hidden, false);
+  W.ownData = M.emptyData();
+  W.renderMonitor();
+  assert.equal(document.byId.get("tabellify-items-tag-row").hidden, true);
+});
+
+test("009 AC3/AC4: Enter saves under the paper's key; the button gets the focus back", async () => {
+  const { W, type, press, onDisk, cell, document } = await ownSetup();
+  type(103, "u2", " 42 ");
+  assert.equal(W.ownEdit.input.getAttribute("aria-label"), "Size");
+  assert.equal(press("Enter").prevented, true);
+  assert.equal(W.ownEdit, null);
+  assert.equal(cell(103, "u2").textContent, "42");
+  assert.equal(document.activeElement, cell(103, "u2").querySelector("button"));
+  await W.ownSaving;
+  assert.deepEqual(onDisk().values["1/ITEM0103"], { u2: "42" });
+  assert.equal(onDisk().revision, 4);
+  // The export right after the edit has it, without a redraw.
+  assert.equal(W.tableRows.find((p) => p.id === 103).own[1], "42");
+});
+
+test("009 AC3: leaving saves, Esc does not; a list for choice and yes/no; an unchanged value writes nothing", async () => {
+  const { W, type, press, leave, cell, fs, onDisk } = await ownSetup();
+  type(102, "u1", "RCT");
+  assert.equal(W.ownEdit.input.localName, "select");
+  assert.deepEqual(W.ownEdit.input.children.map((o) => o.value), ["", "RCT", "Cohort"]);
+  leave();
+  assert.equal(cell(102, "u1").textContent, "RCT");
+  type(102, "u3", "no");
+  assert.deepEqual(W.ownEdit.input.children.map((o) => o.textContent), ["", "Yes", "No"]);
+  assert.equal(press("Escape").prevented, true);
+  assert.equal(cell(102, "u3").textContent, "Yes");
+  await W.ownSaving;
+  assert.equal(fs.writes, 1);
+  type(102, "u3", "yes");
+  leave();
+  await W.ownSaving;
+  assert.equal(fs.writes, 1);
+  assert.deepEqual(onDisk().values["1/ITEM0102"], { u1: "RCT", u2: "90", u3: "yes" });
+});
+
+test("009 AC3: a bad number: Enter keeps the editor; leaving closes it; the message names what was typed", async () => {
+  const { W, type, press, leave, message, cell, fs } = await ownSetup();
+  type(101, "u2", "1,250");
+  press("Enter");
+  assert.equal(W.ownEdit.input.getAttribute("aria-invalid"), "true");
+  assert.equal(message(), "Not a number:1,250");
+  leave();
+  assert.equal(W.ownEdit, null);
+  assert.equal(cell(101, "u2").textContent, "500");
+  assert.equal(message(), "Not a number:1,250");
+  assert.equal(fs.writes, 0);
+  // The next good value clears the message.
+  type(101, "u2", "1250");
+  press("Enter");
+  await W.ownSaving;
+  assert.equal(message(), null);
+});
+
+test("009: a live update waits while a cell is edited; opening another cell saves the first", async () => {
+  const { W, type, cell, onDisk, document, sandbox } = await ownSetup();
+  sandbox.window = { removeEventListener: () => {}, clearTimeout: () => {} };
+  type(101, "u2", "7");
+  const before = bodyRows(document)[0];
+  W.monitorData.papers[2].title = "Paper 3 renamed";
+  W.renderMonitor();
+  assert.equal(bodyRows(document)[0], before, "not drawn again yet");
+  type(102, "u2", "8");
+  assert.ok(rowTitles(document).includes("Paper 3 renamed"), "drawn when the first edit ended");
+  assert.equal(W.ownEdit.paperId, 102);
+  assert.equal(cell(101, "u2").textContent, "7");
+  W.onUnload(); // the tab closes: the value being typed is kept
+  await W.ownSaving;
+  assert.equal(onDisk().values["1/ITEM0101"].u2, "7");
+  assert.equal(onDisk().values["1/ITEM0102"].u2, "8");
+});
+
+test("009 AC5: sort by an own column; the row stays put while typing; a deleted column's sort ends", async () => {
+  const { W, type, press, document, M } = await ownSetup();
+  const button = document.byId.get("tabellify-items-table").querySelectorAll("button[data-sort]").find((b) => b.dataset.sort === "own:u2");
+  W.onTableClick({ target: button });
+  assert.deepEqual(rowTitles(document), ["Paper 2", "Paper 1", "Paper 3"]);
+  type(102, "u2", "9999");
+  press("Enter");
+  await W.ownSaving;
+  assert.deepEqual(rowTitles(document), ["Paper 2", "Paper 1", "Paper 3"]);
+  W.renderMonitor();
+  assert.deepEqual(rowTitles(document), ["Paper 1", "Paper 2", "Paper 3"]);
+  W.changeColumns({ id: "u2", run: (data, id) => M.deleteColumn(data, id) }, "deleted");
+  assert.equal(W.sortKey, "count");
+});
+
+test("009 AC7: another tab saved first: both changes are kept, also when both added a column", async () => {
+  const { W, type, press, onDisk, fs, M, cell, message } = await ownSetup();
+  let other = M.setValue(onDisk(), "1/ITEM0103", "u2", "33").data;
+  other = M.addColumn(other, { name: "Theirs", type: "text" }).data;
+  fs.files.set(OWN_FILE, JSON.stringify({ ...other, revision: 4 }));
+  // This tab still builds on revision 3: a new column and a value in it.
+  W.changeColumns({ id: "new", adds: true, run: (data) => M.addColumn(data, { name: "Mine", type: "text" }) }, "added");
+  type(101, "u4", "my note");
+  press("Enter");
+  await W.ownSaving;
+  assert.deepEqual(onDisk().columns.map((c) => `${c.id} ${c.name}`), ["u1 Design", "u2 Size", "u3 Include", "u4 Theirs", "u5 Mine"]);
+  assert.deepEqual(onDisk().values["1/ITEM0101"], { u1: "Cohort", u2: "500", u5: "my note" });
+  assert.equal(onDisk().values["1/ITEM0103"].u2, "33");
+  assert.equal(cell(103, "u2").textContent, "33");
+  assert.equal(message(), null);
+});
+
+test("009 AC7: the other tab deleted the column: the edit is left out and the line says so", async () => {
+  const { W, type, press, onDisk, fs, M, message } = await ownSetup();
+  fs.files.set(OWN_FILE, JSON.stringify({ ...M.deleteColumn(onDisk(), "u2").data, revision: 4 }));
+  type(101, "u2", "1");
+  press("Enter");
+  await W.ownSaving;
+  assert.equal(message(), "Left out");
+  assert.equal(fs.writes, 0);
+  assert.deepEqual(W.ownColumns().map((c) => c.id), ["u1", "u3"]);
+});
+
+test("009 AC7: a failing write keeps the values on the page, says so, and the next edit saves them all", async () => {
+  const { W, type, press, onDisk, fs, message, cell } = await ownSetup({ failWrite: true });
+  type(101, "u2", "1");
+  press("Enter");
+  await W.ownSaving;
+  assert.equal(message(), `Not saved:${OWN_FILE}`);
+  assert.equal(cell(101, "u2").textContent, "1");
+  assert.equal(onDisk().values["1/ITEM0101"].u2, "500");
+  fs.failWrite = false;
+  type(103, "u2", "3");
+  press("Enter");
+  await W.ownSaving;
+  assert.equal(message(), null);
+  assert.equal(onDisk().values["1/ITEM0101"].u2, "1");
+  assert.equal(onDisk().values["1/ITEM0103"].u2, "3");
+});
+
+test("009 AC7: a damaged file: no columns, the line names the file, nothing can be added or written", async () => {
+  const { W, message, fs, document, d } = await ownSetup({ file: "{" });
+  assert.equal(message(), `Not loaded:${OWN_FILE}`);
+  assert.deepEqual(ownTexts(document), ["", "", ""]);
+  W.openColumns();
+  assert.equal(d("tabellify-columns-dialog").open, false);
+  assert.equal(fs.writes, 0);
+  assert.equal(fs.files.get(OWN_FILE), "{");
+});
+
+test("009 AC1/AC6: the dialog adds, edits, moves and deletes (after asking with the number of values)", async () => {
+  const { W, d, onDisk, document, debug } = await ownSetup();
+  document.l10n = { formatValue: async (id, args) => (args ? `${id}:${args.count}` : id) };
+  W.onToolbarClick({ target: Object.assign(new FakeElement("button"), {}) }); // no action: nothing
+  W.openColumns();
+  assert.equal(d("tabellify-columns-dialog").open, true);
+  const item = (id) => d("tabellify-columns-list").children.find((li) => li.dataset.columnId === id);
+  const act = (id, action) => W.onColumnsClick(click(item(id).querySelectorAll("button").find((b) => b.dataset.action === action)));
+  // Add.
+  W.submitColumn();
+  assert.equal(d("tabellify-columns-status").textContent, "Type a name");
+  d("tabellify-columns-name").value = "Quality";
+  d("tabellify-columns-type").value = "text";
+  W.onColumnsKeydown({ ...key("Enter"), target: Object.assign(d("tabellify-columns-name"), { id: "tabellify-columns-name" }) });
+  assert.equal(d("tabellify-columns-status").hidden, true);
+  assert.equal(d("tabellify-columns-name").value, "", "ready for the next one");
+  assert.deepEqual(W.ownColumns().map((c) => c.name), ["Design", "Size", "Include", "Quality"]);
+  // Move and edit.
+  act("u4", "up");
+  assert.deepEqual(W.ownColumns().map((c) => c.id), ["u1", "u2", "u4", "u3"]);
+  act("u1", "edit");
+  assert.equal(d("tabellify-columns-choices").value, "RCT\nCohort");
+  assert.equal(d("tabellify-columns-choices-row").hidden, false);
+  assert.equal(d("tabellify-columns-submit").textContent, "Save changes");
+  d("tabellify-columns-name").value = "Study design";
+  d("tabellify-columns-choices").value = "RCT";
+  W.submitColumn();
+  assert.equal(W.ownColumns()[0].name, "Study design");
+  const misfit = W.ownCellElement(101, "u1");
+  assert.ok(misfit.classList.contains("tabellify-own-misfit"), "Cohort is no longer a choice, but it stays");
+  assert.equal(misfit.textContent, "Cohort");
+  // Delete: asks first; Esc cancels the question, not the dialog.
+  act("u2", "delete");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(item("u2").querySelector(".tabellify-columns-question").textContent, "tabellify-own-delete-question:2");
+  W.onColumnsKeydown({ ...key("Escape"), target: d("tabellify-columns-dialog") });
+  assert.equal(d("tabellify-columns-dialog").open, true);
+  assert.equal(W.ownColumns().length, 4);
+  act("u2", "delete");
+  act("u2", "delete-confirm");
+  await W.ownSaving;
+  assert.deepEqual(onDisk().columns.map((c) => c.id), ["u1", "u4", "u3"]);
+  assert.deepEqual(onDisk().values["1/ITEM0101"], { u1: "Cohort" });
+  assert.ok(!debug.some((m) => /Quality|Study design|Cohort|ITEM0101/.test(m)), "no names or values in Debug Output");
+});
+
+test("009 AC2/AC8: View table and Export CSV show the columns; a saved table leaves them out and says so", async () => {
+  const { W, d, document } = await ownSetup();
+  Object.assign(W.strings, VIEW_STRINGS_TEXTS);
+  W.onViewTableClick();
+  assert.equal(d("tabellify-view-own-note").hidden, false);
+  const head = d("tabellify-view-head").children;
+  assert.equal(head[0].children.at(-2).textContent, "Your columns");
+  assert.deepEqual(head[1].children.slice(-3).map((th) => th.textContent), ["Design", "Size", "Include"]);
+  assert.deepEqual(d("tabellify-view-body").children.map((tr) => tr.children.slice(-4, -1).map((c) => c.textContent).join("|")), ["||", "Cohort|500|", "|90|Yes"]);
+  assert.equal(d("tabellify-view-body").children.flatMap((tr) => tr.querySelectorAll("button")).length, 0, "plain text only");
+  await W.exportCsv("x");
+  const lines = csvLines(W.exportIo.writes[0].text);
+  assert.equal(lines[1], "Title,Heat index,Temperature,Mortality,Design,Size,Include,Tags used (k),Codebook tags (M)");
+  assert.ok(lines.includes("Paper 2,1,1,,,90,Yes,2,3"));
+  assert.equal(rowTitles(document).length, 3);
+});
+
