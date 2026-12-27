@@ -359,6 +359,8 @@ var TabellifyWorkspace = {
     this.el("tabellify-table-toolbar").addEventListener("click", this.onToolbarClick);
     // F008: "Export CSV" under the table (removed in onUnload).
     this.el("tabellify-export-csv").addEventListener("click", this.onExportClick);
+    // F008b: "Export Excel" beside it (removed in onUnload too).
+    this.el("tabellify-export-xlsx").addEventListener("click", this.onExportXlsxClick);
     // F007a: "View table" and its modal: clicks (Export CSV, Close), keys (Esc, Tab wrap)
     // and the dialog's "close" event, which fires however it was closed. Removed in onUnload.
     this.el("tabellify-view-table").addEventListener("click", this.onViewTableClick);
@@ -1960,10 +1962,25 @@ var TabellifyWorkspace = {
     el.textContent = String(count);
     const request = {};
     this.countTextRequests.set(el, request);
-    const pending = document.l10n?.formatValue(id, this.numericArgs({ count }));
-    return Promise.resolve(pending).then((text) => {
+    return this.countText(id, count).then((text) => {
       if (text != null && this.countTextRequests.get(el) === request) el.textContent = text;
-    }, (e) => Zotero.logError(e));
+    });
+  },
+
+  /**
+   * A Fluent text with a number in it, or null when it cannot be formatted (never throws).
+   * @param {string} id
+   * @param {number} count
+   * @returns {Promise<string | null>}
+   */
+  async countText(id, count) {
+    try {
+      const text = await document.l10n?.formatValue(id, this.numericArgs({ count }));
+      return text ?? null;
+    } catch (e) {
+      Zotero.logError(e);
+      return null;
+    }
   },
 
   /**
@@ -4076,6 +4093,11 @@ var TabellifyWorkspace = {
     "tabellify-export-saved",
     "tabellify-export-picker-error",
     "tabellify-export-write-error",
+    // F008b: the same four texts for an Excel file.
+    "tabellify-export-dialog-title-xlsx",
+    "tabellify-export-filter-xlsx",
+    "tabellify-export-saved-xlsx",
+    "tabellify-export-write-error-xlsx",
     "tabellify-export-file-fallback",
     "tabellify-csv-header-k",
     "tabellify-csv-header-m",
@@ -4103,6 +4125,9 @@ var TabellifyWorkspace = {
    */
   onExportClick: () => TabellifyWorkspace.exportCsv(null, "page"),
 
+  /** F008b: "click" handler of "Export Excel" under the table. */
+  onExportXlsxClick: () => TabellifyWorkspace.exportCsv(null, "page", null, "xlsx"),
+
   /**
    * Export the table as shown now. Spec F008 "Save flow".
    * @param {string | null} [baseName]  Suggested file name without date and ".csv";
@@ -4114,12 +4139,15 @@ var TabellifyWorkspace = {
    * @param {{ groups: object[], papers: object[], counting: boolean } | null} [view]  The
    *   table to export (F007b: a saved table's snapshot or live view); null = the page
    *   table (pageView()).
+   * @param {"csv" | "xlsx"} [format]  F008b: the kind of file. Both hold the same table.
    * @returns {Promise<object | null>}  TabellifyCsvExport's result, or null
    */
-  async exportCsv(baseName = null, source = "page", view = null) {
+  async exportCsv(baseName = null, source = "page", view = null, format = "csv") {
     if (this.exportBusy) return null;
-    // Every "Export CSV" button (page, modal and, F007b, the saved tables list) is off
-    // while one export runs.
+    // Every export button (page, modal and, F007b, the saved tables list) is off while one
+    // export runs.
+    const xlsx = format === "xlsx";
+    const suffix = xlsx ? "-xlsx" : "";
     this.exportBusy = true;
     this.setExportButtonsDisabled(true);
     this.showExportStatus(null, null, false, source);
@@ -4129,23 +4157,22 @@ var TabellifyWorkspace = {
     try {
       // Snapshot: the rows and columns the table shows at the moment of the click. If the
       // library changes while the dialog is open, the file still matches this moment.
-      const csv = TabellifyCsv.build(
-        view ?? this.pageView(),
-        {
-          title: this.text("tabellify-column-title"),
-          untitled: this.untitledText,
-          k: this.text("tabellify-csv-header-k"),
-          m: this.text("tabellify-csv-header-m"),
-          // F011: the Subcollection column's header (used only when the view shows it).
-          subcollection: this.text("tabellify-column-subcollection"),
-          // F006d: before the page of a highlight's text (used only while cells show text).
-          page: this.text("tabellify-cell-page"),
-        },
-      );
-      const stats = csv.stats;
+      const labels = {
+        title: this.text("tabellify-column-title"),
+        untitled: this.untitledText,
+        k: this.text("tabellify-csv-header-k"),
+        m: this.text("tabellify-csv-header-m"),
+        // F011: the Subcollection column's header (used only when the view shows it).
+        subcollection: this.text("tabellify-column-subcollection"),
+        // F006d: before the page of a highlight's text (used only while cells show text).
+        page: this.text("tabellify-cell-page"),
+      };
+      const shown = view ?? this.pageView();
+      const file = xlsx ? TabellifyXlsx.build(shown, labels) : TabellifyCsv.build(shown, labels);
+      const stats = file.stats;
       this.log(
-        `export: CSV built: ${stats.papers} paper(s), ${stats.tagColumns} tag column(s), ` +
-        `${stats.groups} group(s), ${stats.headerRows} header row(s)`,
+        `export: ${xlsx ? "Excel" : "CSV"} built: ${stats.papers} paper(s), ${stats.tagColumns} tag column(s), ` +
+        `${stats.groups} group(s), ${stats.headerRows} header row(s)` + (xlsx ? `, ${stats.cut} cell(s) cut` : ""),
       );
       // Today's LOCAL date (getMonth() counts from 0, hence + 1).
       const d = new Date();
@@ -4153,16 +4180,24 @@ var TabellifyWorkspace = {
         baseName ?? this.exportBaseName(),
         { year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate() },
         this.text("tabellify-export-file-fallback"),
+        format,
       );
       const io = this.exportIo ?? TabellifyCsvExport.platformIo(window);
-      result = await TabellifyCsvExport.exportText(csv.text, {
-        title: this.text("tabellify-export-dialog-title"),
-        filterTitle: this.text("tabellify-export-filter"),
+      const options = {
+        title: this.text(`tabellify-export-dialog-title${suffix}`),
+        filterTitle: this.text(`tabellify-export-filter${suffix}`),
         defaultName,
         // Checked after the dialog closes: if the tab was closed meanwhile, write nothing.
         shouldWrite: () => !this.unloaded,
-      }, io);
-      this.reportExport(result, source);
+      };
+      result = xlsx
+        ? await TabellifyCsvExport.exportBytes(file.bytes, options, io)
+        : await TabellifyCsvExport.exportText(file.text, options, io);
+      // F008b: cells over Excel's limits were cut; the "saved" line says how many.
+      const cutText = xlsx && stats.cut > 0 && result.status === "saved"
+        ? await this.countText("tabellify-export-saved-xlsx-cut", stats.cut)
+        : null;
+      this.reportExport(result, source, format, cutText);
     } catch (e) {
       // Not expected (exportText never throws); e.g. building the text failed.
       this.log("export: failed unexpectedly; nothing written");
@@ -4175,10 +4210,15 @@ var TabellifyWorkspace = {
     return result;
   },
 
-  /** Turn every "Export CSV" button off or on (page, modal, saved tables list). */
+  /** Turn every export button off or on (page, modal, saved tables list). */
   setExportButtonsDisabled(disabled) {
-    const listButtons = this.el("tabellify-saved-list").querySelectorAll('button[data-action="export"]');
-    for (const button of [this.el("tabellify-export-csv"), this.el("tabellify-view-export"), ...listButtons]) {
+    const list = this.el("tabellify-saved-list");
+    const listButtons = [
+      ...list.querySelectorAll('button[data-action="export"]'),
+      ...list.querySelectorAll('button[data-action="export-xlsx"]'),
+    ];
+    const pageButtons = ["tabellify-export-csv", "tabellify-export-xlsx", "tabellify-view-export", "tabellify-view-export-xlsx"];
+    for (const button of [...pageButtons.map((id) => this.el(id)), ...listButtons]) {
       button.disabled = disabled;
     }
   },
@@ -4221,12 +4261,16 @@ var TabellifyWorkspace = {
    * Log the outcome (numbers and error names only) and, unless the page is gone, show it.
    * @param {object} result  From TabellifyCsvExport.exportText
    * @param {"page" | "view" | "saved"} [source]  Which button started the export (see exportCsv)
+   * @param {"csv" | "xlsx"} [format]
+   * @param {string | null} [savedText]  F008b: the "saved" text that names the cut cells
    */
-  reportExport(result, source = "page") {
+  reportExport(result, source = "page", format = "csv", savedText = null) {
+    const kind = format === "xlsx" ? "Excel" : "CSV";
+    const suffix = format === "xlsx" ? "-xlsx" : "";
     switch (result.status) {
       case "saved": {
         const bytes = Number.isFinite(result.bytes) ? result.bytes : "?";
-        this.log(`export: CSV written: ${bytes} bytes (replaced an existing file: ${result.replaced ? "yes" : "no"})`);
+        this.log(`export: ${kind} written: ${bytes} bytes (replaced an existing file: ${result.replaced ? "yes" : "no"})`);
         break;
       }
       case "cancelled":
@@ -4237,14 +4281,17 @@ var TabellifyWorkspace = {
       default:
         // The error object goes to Zotero's error console (local; its message may contain
         // the chosen path, ADR-0017 §5); Debug Output gets only its name.
-        if (result.stage === "write") this.log(`export: CSV not written: write failed (${result.errorName})`);
+        if (result.stage === "write") this.log(`export: ${kind} not written: write failed (${result.errorName})`);
         else this.log(`export: save dialog failed (${result.errorName})`);
         Zotero.logError(result.error ?? new Error(`Tabellify export failed: ${result.errorName}`));
     }
     if (this.unloaded) return;
     const target = this.exportTarget(source);
-    if (result.status === "saved") this.showExportStatus("tabellify-export-saved", result.path, false, target);
-    else if (result.status === "error" && result.stage === "write") this.showExportStatus("tabellify-export-write-error", result.path, true, target);
+    if (result.status === "saved") {
+      this.showExportStatus(`tabellify-export-saved${suffix}`, result.path, false, target, savedText);
+    } else if (result.status === "error" && result.stage === "write") {
+      this.showExportStatus(`tabellify-export-write-error${suffix}`, result.path, true, target);
+    }
     else if (result.status === "error") this.showExportStatus("tabellify-export-picker-error", null, true, target);
     // Cancelled: no message (the status stays hidden).
   },
@@ -4269,15 +4316,16 @@ var TabellifyWorkspace = {
    * @param {boolean} [isError]
    * @param {"page" | "view" | "saved"} [target]  The page's line under the table, (F007a)
    *   the line in the "View table" modal, or (F007b) the line under the saved tables list
+   * @param {string | null} [text]  F008b: an already formatted text shown instead of `id`'s
    */
-  showExportStatus(id, path = null, isError = false, target = "page") {
+  showExportStatus(id, path = null, isError = false, target = "page", text = null) {
     const prefix = target === "saved" ? "tabellify-saved-status"
       : target === "view" ? "tabellify-view-export-status" : "tabellify-export-status";
     const status = this.el(prefix);
     const pathEl = this.el(`${prefix}-path`);
     status.hidden = id === null;
     status.classList.toggle("tabellify-export-error", isError);
-    this.el(`${prefix}-text`).textContent = id === null ? "" : this.text(id);
+    this.el(`${prefix}-text`).textContent = id === null ? "" : text ?? this.text(id);
     pathEl.textContent = path ?? "";
     pathEl.hidden = !path;
   },
@@ -4443,12 +4491,12 @@ var TabellifyWorkspace = {
    * "Export CSV" in the modal: the trimmed Name is the file name (blank = collection name).
    * F007b: a saved table exports what the modal shows (its snapshot, or the live view).
    */
-  exportFromView() {
+  exportFromView(format = "csv") {
     this.rememberViewDraft();
     const name = String(this.el("tabellify-view-name").value ?? "").trim();
     const view = this.viewMode === "saved" ? this.viewSource() : null;
     const fallback = this.viewMode === "saved" ? this.viewDefaultName : null;
-    return this.exportCsv(name === "" ? fallback : name, "view", view);
+    return this.exportCsv(name === "" ? fallback : name, "view", view, format);
   },
 
   /**
@@ -4458,7 +4506,7 @@ var TabellifyWorkspace = {
   viewFocusOrder() {
     return ["tabellify-view-name", "tabellify-view-description", "tabellify-view-scroll",
       "tabellify-view-save", "tabellify-view-live", "tabellify-view-update", "tabellify-view-save-new",
-      "tabellify-view-export", "tabellify-view-close"]
+      "tabellify-view-export", "tabellify-view-export-xlsx", "tabellify-view-close"]
       .map((id) => this.el(id))
       .filter((el) => !el.disabled && !el.hidden);
   },
@@ -4691,6 +4739,7 @@ var TabellifyWorkspace = {
       return null;
     }
     if (button.id === "tabellify-view-export") return W.exportFromView();
+    if (button.id === "tabellify-view-export-xlsx") return W.exportFromView("xlsx");
     if (button.id === "tabellify-view-save") return W.viewMode === "saved" ? W.saveViewChanges() : W.saveFromView();
     if (button.id === "tabellify-view-live") return W.toggleLive();
     if (button.id === "tabellify-view-update") return W.updateSnapshot();
@@ -4790,6 +4839,7 @@ var TabellifyWorkspace = {
     "tabellify-saved-error-limit-columns",
     "tabellify-saved-error-limit-file",
     "tabellify-export-csv",
+    "tabellify-export-xlsx",
     "tabellify-view-heading",
     "tabellify-view-heading-saved",
     "tabellify-view-save",
@@ -5075,7 +5125,7 @@ var TabellifyWorkspace = {
   /**
    * One list entry: Name; a muted line "library · collection · n papers · m columns · Saved
    * <date>";
-   * and Open / Export CSV / Delete, or (confirm state) the delete question with Delete and
+   * and Open / Export CSV / Export Excel / Delete, or (confirm state) the delete question with Delete and
    * Cancel. Each button's aria-label adds the table's Name, so a screen reader can tell
    * the entries apart.
    * @param {ReturnType<typeof TabellifySavedTables.listTables>[number]} entry
@@ -5129,9 +5179,11 @@ var TabellifyWorkspace = {
     } else {
       const exportButton = button("export", "tabellify-export-csv");
       exportButton.disabled = this.exportBusy;
+      const xlsxButton = button("export-xlsx", "tabellify-export-xlsx");
+      xlsxButton.disabled = this.exportBusy;
       const del = button("delete", "tabellify-saved-delete");
       del.disabled = !this.canChangeSaved();
-      actions.append(button("open", "tabellify-saved-open"), exportButton, del);
+      actions.append(button("open", "tabellify-saved-open"), exportButton, xlsxButton, del);
     }
     li.append(textBox, actions);
     return li;
@@ -5158,6 +5210,8 @@ var TabellifyWorkspace = {
         return null;
       case "export":
         return W.exportSaved(id);
+      case "export-xlsx":
+        return W.exportSaved(id, "xlsx");
       case "delete":
         W.askDelete(id);
         return null;
@@ -5224,10 +5278,10 @@ var TabellifyWorkspace = {
   },
 
   /** "Export CSV" in the list: the saved snapshot, suggested under the table's Name. */
-  exportSaved(id) {
+  exportSaved(id, format = "csv") {
     const table = TabellifySavedTables.findTable(this.savedTables, id);
     if (!table) return null;
-    return this.exportCsv(table.name, "saved", TabellifySavedTables.snapshotView(table.snapshot));
+    return this.exportCsv(table.name, "saved", TabellifySavedTables.snapshotView(table.snapshot), format);
   },
 
   /** "Open" in the list: the modal in saved mode, showing the table's snapshot. */
@@ -5479,6 +5533,8 @@ var TabellifyWorkspace = {
       ?.removeEventListener("click", TabellifyWorkspace.onToolbarClick);
     TabellifyWorkspace.el("tabellify-export-csv")
       ?.removeEventListener("click", TabellifyWorkspace.onExportClick);
+    TabellifyWorkspace.el("tabellify-export-xlsx")
+      ?.removeEventListener("click", TabellifyWorkspace.onExportXlsxClick);
     TabellifyWorkspace.el("tabellify-view-table")
       ?.removeEventListener("click", TabellifyWorkspace.onViewTableClick);
     const viewDialog = TabellifyWorkspace.el("tabellify-view-dialog");

@@ -214,17 +214,40 @@ var TabellifyCsv = {
    * @returns {{ text: string, stats: { papers: number, tagColumns: number, groups: number, headerRows: number } }}
    */
   build(view, labels) {
+    return { text: this.toCsv(this.rows(view, labels)), stats: this.stats(view) };
+  },
+
+  /**
+   * Counts of an exported table (numbers only, never names).
+   * @param {Parameters<typeof TabellifyCsv.rows>[0]} view
+   */
+  stats(view) {
     const groups = view?.groups ?? [];
-    const headerRows = this.headerRowCount(groups);
     return {
-      text: this.toCsv(this.rows(view, labels)),
-      stats: {
-        papers: (view?.papers ?? []).length,
-        tagColumns: groups.reduce((sum, g) => sum + (g.tags ?? []).length, 0),
-        groups: groups.filter((g) => !this.isUngrouped(g) && (g.tags ?? []).length > 0).length,
-        headerRows,
-      },
+      papers: (view?.papers ?? []).length,
+      tagColumns: groups.reduce((sum, g) => sum + (g.tags ?? []).length, 0),
+      groups: groups.filter((g) => !this.isUngrouped(g) && (g.tags ?? []).length > 0).length,
+      headerRows: this.headerRowCount(groups),
     };
+  },
+
+  /**
+   * What each column of rows() is, and which group names cover several columns. Feature 008b
+   * needs this for the Excel file (number cells, widths, merged cells); a CSV has neither.
+   * @param {Parameters<typeof TabellifyCsv.rows>[0]} view
+   * @returns {{ kinds: Array<"title" | "places" | "tag" | "number">,
+   *   merges: Array<{ from: number, count: number }>, headerRows: 1 | 2 }}
+   */
+  shape(view) {
+    const kinds = ["title", ...(view?.subcollectionColumn === true ? ["places"] : [])];
+    const merges = [];
+    for (const g of view?.groups ?? []) {
+      const count = (g.tags ?? []).length;
+      if (!this.isUngrouped(g) && count > 0) merges.push({ from: kinds.length, count });
+      for (let i = 0; i < count; i++) kinds.push("tag");
+    }
+    kinds.push("number", "number");
+    return { kinds, merges, headerRows: this.headerRowCount(view?.groups ?? []) };
   },
 
   /**
@@ -255,17 +278,18 @@ var TabellifyCsv = {
   },
 
   /**
-   * The suggested file name "<base> YYYY-MM-DD.csv" (spec F008 Q10). `date` is the local
+   * The suggested file name "<base> YYYY-MM-DD.csv" (spec F008 Q10; F008b: or ".xlsx"). `date` is the local
    * date from the caller, so this module needs no clock.
    * @param {string} baseName  e.g. the collection name (cleaned here)
    * @param {{ year: number, month: number, day: number }} date  month 1–12
    * @param {string} fallback  Used when baseName has nothing usable (Fluent text)
+   * @param {"csv" | "xlsx"} [extension]
    * @returns {string}
    */
-  fileName(baseName, date, fallback) {
+  fileName(baseName, date, fallback, extension = "csv") {
     const base = this.safeFileBase(baseName) || this.safeFileBase(fallback);
     const pad = (n, width) => String(Math.trunc(Number(n) || 0)).padStart(width, "0");
     const day = `${pad(date?.year, 4)}-${pad(date?.month, 2)}-${pad(date?.day, 2)}`;
-    return base ? `${base} ${day}.csv` : `${day}.csv`;
+    return base ? `${base} ${day}.${extension}` : `${day}.${extension}`;
   },
 };

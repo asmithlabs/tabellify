@@ -8,7 +8,7 @@ Your Zotero library is your research. Tabellify is built so that it never change
   create, change or delete items, collections, tags, notes, highlights (annotations) or
   attachments, and it never writes to Zotero's database.
 - It keeps **its own files** in a folder named **`tabellify`** inside your Zotero data
-  folder, and writes CSV files only where you choose.
+  folder, and writes CSV and Excel files only where you choose.
 - It **sends nothing over the internet**.
 
 ## What Tabellify reads
@@ -86,7 +86,7 @@ Notes:
   the file's location and turns saving off for that file.
 - These files are **not synced** by Zotero sync. On a second computer you start with an
   empty codebook and no saved tables.
-- **CSV exports** are written only to the location you pick in the save dialog (during the
+- **CSV and Excel exports** are written only to the location you pick in the save dialog (during the
   write, a temporary file ending in `.tabellify-tmp` briefly sits next to it). See
   [Export](Export).
 

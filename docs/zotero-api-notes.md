@@ -376,6 +376,16 @@ Read in the raw source files at tag **`10.0.9`** on 2026-12-26. Runtime check: t
 | Order of `attachment.getAnnotations()` | F006d: reading order | Verified (source) | 10.0.9 | src10:`…/xpcom/data/items.js` (`"ORDER BY parentItemID, sortIndex"` when a library is loaded) | Tabellify still sorts by `annotationSortIndex` as text: whether an annotation added later is inserted in order was not checked |
 | `Zotero.Prefs.get` / `set(name, value, true)` with a **string** value for a pref without a default | F006d: `extensions.tabellify.cellContent` | Verified (source) | 10.0.9 | src10:`…/xpcom/prefs.js` | Same calls as the F005 boolean pref |
 
+### Feature 008b rows (Excel export; one more write)
+
+Read in `dom/chrome-webidl/IOUtils.webidl` (ESR 140) on 2026-12-26. Runtime check: the smoke test
+in `docs/features/008b-export-xlsx.md`.
+
+| API | Used for | Status | Version | Source | Notes |
+|---|---|---|---|---|---|
+| `IOUtils.write(path, Uint8Array, { tmpPath })` | F008b: write the Excel file's bytes to the path the dialog returned | Verified (source) | ESR 140 (Zotero 10.0.9) | moz:[`dom/chrome-webidl/IOUtils.webidl`](https://searchfox.org/mozilla-esr140/source/dom/chrome-webidl/IOUtils.webidl) (`Promise<unsigned long long> write(DOMString path, Uint8Array data, optional WriteOptions options = {})`) | **Write.** Only in `src/content/csv-export.js` (write-guard entry 3, ADR-0028 §4), with the same options as `writeUTF8` in the F008 row |
+| `TextEncoder` in the workspace document | F008b: the workbook's XML as UTF-8 bytes | Standard web API of every document | ESR 140 | See the F008 `UTF8String` row for lone surrogates | Confirmed in Zotero only by the smoke test |
+
 ## Runtime checks for owner
 
 Run these in the **dev profile only**: Tools → Developer → Run JavaScript. Tick "Run as

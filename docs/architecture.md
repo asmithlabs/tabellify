@@ -43,7 +43,7 @@ src/
 │   ├── workspace.css        component styles (semantic tokens only)
 │   ├── *-model.js           PURE logic, no Zotero globals (see below)
 │   ├── *-store.js           load/save of Tabellify's own JSON files (codebook, layout, tables)
-│   ├── csv-export.js        F008: save dialog + the one write of the exported CSV (ADR-0017)
+│   ├── csv-export.js        F008: save dialog + the writes of an exported CSV or Excel file (ADR-0017, ADR-0028)
 │   └── icons/               item pane section icons
 └── locale/en-US/            Fluent strings (tabellify.ftl)
 ```
@@ -53,14 +53,14 @@ names `src/modules/` for pure logic; the established practice since F004 is to k
 files beside the page that loads them, as classic scripts that each define one global
 (`TabellifyCodebook`, `TabellifyTagScript`, `TabellifyScriptSuggest`, `TabellifyTagMonitor`,
 `TabellifyTableLayout`, `TabellifyRegroup`, `TabellifySavedTables`, `TabellifyCsv`,
-`TabellifyCellContent`). The rule
+`TabellifyCellContent`, `TabellifyXlsx`). The rule
 that matters is kept: the model files use no Zotero, DOM, `IOUtils` or `PathUtils` globals,
 so `node:test` loads them directly (`tests/unit/`). There is no `src/modules/` folder.
 (Moving them would be a separate, owner-approved change.)
 
 Model files: `codebook-model.js`, `tag-script-model.js`, `script-suggest-model.js`,
 `tag-monitor-model.js`, `table-layout-model.js`, `regroup-model.js`,
-`saved-tables-model.js`, `cell-content-model.js` (F006d), `csv-model.js`. `workspace.xhtml` loads them with `<script>` tags
+`saved-tables-model.js`, `cell-content-model.js` (F006d), `csv-model.js`, `xlsx-model.js` (F008b). `workspace.xhtml` loads them with `<script>` tags
 before the stores and `workspace.js`, after Zotero's `include.js` (which gives the page the
 shared `Zotero` object).
 
@@ -117,14 +117,15 @@ the main window).
   - `tables.json` — saved tables (schema 1; F007b, ADR-0018).
   - Two preferences: `extensions.tabellify.countItemTags` ("Also count tags on the paper
     itself") and `extensions.tabellify.cellContent` ("Cells show", F006d).
-- **Exports:** CSV (UTF-8 with BOM) written only to the path the user picks in the save
-  dialog, via `IOUtils.writeUTF8` with a `tmpPath` (ADR-0017).
+- **Exports:** CSV (UTF-8 with BOM) or an Excel workbook, written only to the path the user
+  picks in the save dialog, via `IOUtils.writeUTF8` or `IOUtils.write` with a `tmpPath` (ADR-0017,
+  ADR-0028).
 - **Write guard.** `tests/static/write-guard.test.mjs` fails on any library or disk write
   call on its deny list anywhere in `src/`, except four allow-listed entries, each "IOUtils write" in one file and tied to
   a spec or ADR:
   1. `content/codebook-store.js` (F004)
   2. `content/layout-store.js` (ADR-0014)
-  3. `content/csv-export.js` (F008, ADR-0017)
+  3. `content/csv-export.js` (F008 and F008b, ADR-0017 and ADR-0028; exactly two calls)
   4. `content/tables-store.js` (F007b)
 
 ## 6. Tooling

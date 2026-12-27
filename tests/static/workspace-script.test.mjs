@@ -464,6 +464,8 @@ test("F006a AC17 / F006b AC12 / F006c AC15 / F008 AC17 / F007b AC22: script orde
     // F006d: what the tag cells show, before the CSV model that uses it.
     "cell-content-model.js",
     "csv-model.js",
+    // F008b: the Excel builder uses the CSV model's rows.
+    "xlsx-model.js",
     "csv-export.js",
     "workspace.js",
   ]);
@@ -765,7 +767,11 @@ test("F008 AC17: workspace.js never touches IOUtils, ChromeUtils or FilePicker; 
   assert.match(js, /this\.tableCounting = counting;/);
   assert.match(js, /groups: this\.tableGroups, papers: this\.tableRows, counting: this\.tableCounting/);
   // F007b: the page export still builds from that page view by default.
-  assert.match(js, /TabellifyCsv\.build\(\s*view \?\? this\.pageView\(\),/);
+  assert.match(js, /const shown = view \?\? this\.pageView\(\);/);
+  assert.match(js, /TabellifyCsv\.build\(shown, labels\)/);
+  // F008b: the Excel file is built from the same view and labels.
+  assert.match(js, /TabellifyXlsx\.build\(shown, labels\)/);
+  assert.match(js, /TabellifyCsvExport\.exportBytes\(/);
 });
 
 test("F008 AC17: export Fluent IDs exist, start with tabellify-, and are formatted at start-up", () => {
@@ -812,6 +818,32 @@ test("F008 AC17: the Export CSV listener is added in init and removed in onUnloa
   assert.match(unload, /TabellifyWorkspace\.unloaded = true;/);
   // The write is skipped when the page is gone (spec Q13).
   assert.match(js, /shouldWrite: \(\) => !this\.unloaded/);
+});
+
+// ---------------------------------------------------------------------------------------
+// Feature 008b
+// ---------------------------------------------------------------------------------------
+
+test("F008b: xlsx-model.js is pure and writes no formula element", () => {
+  const model = code("content/xlsx-model.js");
+  assert.match(model, /var TabellifyXlsx\b/, "Excel model not found (check is vacuous)");
+  assert.doesNotMatch(model, /\b(?:Zotero|window|document|IOUtils|PathUtils|Services|ChromeUtils|FilePicker)\b/);
+  assert.doesNotMatch(model, /<f[ >]/);
+});
+
+test("F008b: Export Excel sits beside every Export CSV; its texts exist; its listener is symmetric", () => {
+  assert.match(xhtml, /id="tabellify-export-csv"[^\n]*\n(?:\s*<!--[^\n]*-->\n)?\s*<html:button id="tabellify-export-xlsx" data-l10n-id="tabellify-export-xlsx">/);
+  assert.match(xhtml, /id="tabellify-view-export"[^\n]*\n\s*<html:button id="tabellify-view-export-xlsx" data-l10n-id="tabellify-export-xlsx">/);
+  const list = /EXPORT_STRINGS:\s*\[([\s\S]*?)\]/.exec(js)?.[1] ?? "";
+  for (const id of ["dialog-title", "filter", "saved", "write-error"].map((s) => `tabellify-export-${s}-xlsx`)) {
+    assert.ok(list.includes(`"${id}"`), `${id} not in EXPORT_STRINGS`);
+    assert.ok(ftlIds.has(id), `${id} missing from tabellify.ftl`);
+  }
+  for (const id of ["tabellify-export-xlsx", "tabellify-export-saved-xlsx-cut"]) assert.ok(ftlIds.has(id), id);
+  const init = /async init\(\) \{([\s\S]*?)\n  \},/.exec(js)?.[1] ?? "";
+  const unload = /onUnload: \(\) => \{([\s\S]*?)\n  \},/.exec(js)?.[1] ?? "";
+  assert.match(init, /this\.el\("tabellify-export-xlsx"\)\.addEventListener\("click", this\.onExportXlsxClick\)/);
+  assert.match(unload, /el\("tabellify-export-xlsx"\)\s*\?\.removeEventListener\("click", TabellifyWorkspace\.onExportXlsxClick\)/);
 });
 
 // ---------------------------------------------------------------------------------------
@@ -1008,8 +1040,11 @@ test("F011 AC26: collection names reach the table, group rows and list only as t
   // setCountText sets text, never markup, and passes numbers only.
   const body = /setCountText\(el, id, count\) \{([\s\S]*?)\n  \},/.exec(js)?.[1] ?? "";
   assert.match(body, /el\.textContent = String\(count\);/);
-  assert.match(body, /formatValue\(id, this\.numericArgs\(\{ count \}\)\)/);
+  assert.match(body, /this\.countText\(id, count\)/);
   assert.match(body, /el\.textContent = text;/);
+  // The formatting itself (F008b shares it with the export's "saved" line).
+  const format = /async countText\(id, count\) \{([\s\S]*?)\n  \},/.exec(js)?.[1] ?? "";
+  assert.match(format, /formatValue\(id, this\.numericArgs\(\{ count \}\)\)/);
 });
 
 test("F011 AC26: no new listener, observer or timer in T6; the Zotero allow-list test above is unchanged", () => {

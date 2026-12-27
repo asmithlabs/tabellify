@@ -17,6 +17,7 @@ import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { readZip } from "../helpers/zip.mjs";
 
 const contentDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "content");
 
@@ -229,10 +230,10 @@ function load() {
   activeElement = null;
   const debug = [];
   const Zotero = { debug: (m) => debug.push(m), logError: () => {} };
-  const sandbox = vm.createContext({ document, Zotero });
+  const sandbox = vm.createContext({ document, Zotero, TextEncoder });
   for (const name of ["codebook-model.js", "codebook-store.js", "tag-script-model.js", "script-suggest-model.js",
     "tag-monitor-model.js", "selection-model.js", "table-layout-model.js", "regroup-model.js", "saved-tables-model.js", "tables-store.js",
-    "cell-content-model.js", "csv-model.js", "csv-export.js", "workspace.js"]) {
+    "cell-content-model.js", "csv-model.js", "xlsx-model.js", "csv-export.js", "workspace.js"]) {
     const file = join(contentDir, name);
     vm.runInContext(readFileSync(file, "utf8"), sandbox, { filename: file });
   }
@@ -1647,6 +1648,10 @@ const EXPORT_TEXTS = {
   "tabellify-export-saved": "CSV saved:",
   "tabellify-export-picker-error": "The save dialog could not be opened. Nothing was saved.",
   "tabellify-export-write-error": "The CSV file could not be saved. Check that you can write to this folder, then try again:",
+  "tabellify-export-dialog-title-xlsx": "Export table as Excel",
+  "tabellify-export-filter-xlsx": "Excel files",
+  "tabellify-export-saved-xlsx": "Excel file saved:",
+  "tabellify-export-write-error-xlsx": "The Excel file could not be saved.",
   "tabellify-export-file-fallback": "Tabellify table",
   "tabellify-csv-header-k": "Tags used (k)",
   "tabellify-csv-header-m": "Codebook tags (M)",
@@ -1671,6 +1676,12 @@ function fakeExportIo({ picked = { path: EXPORT_PATH, replace: false }, pickErro
       io.writes.push({ path, text, options });
       if (writeError) throw writeError;
       return text.length + 3;
+    },
+    // F008b: the Excel file's bytes.
+    async write(path, bytes, options) {
+      io.writes.push({ path, bytes, options });
+      if (writeError) throw writeError;
+      return bytes.length;
     },
   };
   return io;
@@ -1871,6 +1882,64 @@ test("008 AC16: the suggested name is the chosen collection's name and today's l
   assert.match(io.picks[1].defaultName, /^ab c \d{4}-\d{2}-\d{2}\.csv$/);
   await W.exportCsv("My table");
   assert.match(io.picks[2].defaultName, /^My table \d{4}-\d{2}-\d{2}\.csv$/);
+});
+
+// ---------------------------------------------------------------------------------------
+// Feature 008b: "Export Excel" goes through the same flow
+// ---------------------------------------------------------------------------------------
+
+const sheetXml = (bytes) => readZip(Buffer.from(bytes)).find((e) => e.name === "xl/worksheets/sheet1.xml").data.toString("utf8");
+
+test("008b AC1/AC6: Export Excel writes a workbook of the shown table and says where", async () => {
+  const path = "/Users/tester/Desktop/secret-folder/F005 test.xlsx";
+  let during = null;
+  let doc = null;
+  const ids = ["tabellify-export-csv", "tabellify-export-xlsx", "tabellify-view-export", "tabellify-view-export-xlsx"];
+  const io = fakeExportIo({ picked: { path, replace: false }, onPick: () => { during = ids.map((id) => doc.getElementById(id).disabled); } });
+  const { W, document, debug } = setupExport(io);
+  doc = document;
+  assert.equal((await W.onExportXlsxClick()).status, "saved");
+  assert.deepEqual(during, [true, true, true, true], "every export button is off meanwhile");
+  assert.equal(io.picks[0].title, "Export table as Excel");
+  assert.equal(io.picks[0].extension, "xlsx");
+  assert.match(io.picks[0].defaultName, /^F005 test \d{4}-\d{2}-\d{2}\.xlsx$/);
+  assert.equal(io.writes.length, 1);
+  assert.equal(io.writes[0].path, path);
+  const xml = sheetXml(io.writes[0].bytes);
+  for (const title of rowTitles(document)) assert.ok(xml.includes(`>${title}</t>`), title);
+  assert.deepEqual(status(document), { hidden: false, text: "Excel file saved:", path, pathHidden: false, error: false });
+  assert.ok(debug.some((m) => /export: Excel built: 3 paper\(s\), .*, 0 cell\(s\) cut$/.test(m)));
+  assert.ok(!debug.some((m) => m.includes("secret-folder") || rowTitles(document).some((t) => m.includes(t))));
+});
+
+test("008b AC4: the saved line names the cut cells; a formatting failure still says saved", async () => {
+  const io = fakeExportIo();
+  const { W, document } = setupExport(io);
+  W.monitorData.papers[0].title = "x".repeat(40000);
+  W.renderMonitor();
+  document.l10n = { formatValue: async (id, args) => `${id}:${args.count}` };
+  await W.onExportXlsxClick();
+  assert.equal(status(document).text, "tabellify-export-saved-xlsx-cut:1");
+  document.l10n = { formatValue: async () => { throw new Error("no text"); } };
+  await W.onExportXlsxClick();
+  assert.equal(status(document).text, "Excel file saved:");
+});
+
+test("008b: Export Excel in View table and in the saved tables list", async () => {
+  const { W, d, io } = modalSetup();
+  W.onViewTableClick();
+  d("tabellify-view-name").value = "Heat study";
+  await W.onViewClick(click(d("tabellify-view-export-xlsx")));
+  assert.match(io.picks[0].defaultName, /^Heat study \d{4}-\d{2}-\d{2}\.xlsx$/);
+  assert.equal(d("tabellify-view-export-status-text").textContent, "Excel file saved:");
+
+  const saved = await savedSetup({ entries: TWO_TABLES() });
+  Object.assign(saved.W.strings, EXPORT_TEXTS);
+  const savedIo = fakeExportIo();
+  saved.W.exportIo = savedIo;
+  await saved.W.onSavedClick(click(buttonOf(itemOf(saved.d, "t1"), "export-xlsx")));
+  assert.match(savedIo.picks[0].defaultName, /^Older table \d{4}-\d{2}-\d{2}\.xlsx$/);
+  assert.ok(sheetXml(savedIo.writes[0].bytes).includes("<sheetData>"));
 });
 
 // ---------------------------------------------------------------------------------------
@@ -2089,6 +2158,7 @@ function modalSetup(io = fakeExportIo(), options) {
   d("tabellify-view-dialog").addEventListener("close", env.W.onViewClose);
   // Real buttons start enabled.
   for (const id of ["tabellify-view-export", "tabellify-view-close", "tabellify-view-table", "tabellify-export-csv", "tabellify-view-save",
+    "tabellify-view-export-xlsx", "tabellify-export-xlsx",
     "tabellify-view-live", "tabellify-view-update", "tabellify-view-save-new"]) {
     d(id).localName = "button"; // the fake makes unknown IDs <div>s; the click handler looks for a button
     d(id).id = id;
@@ -2197,7 +2267,9 @@ test("007a AC13: Tab wraps from the last enabled control to Name, Shift+Tab from
   W.onViewKeydown(middle);
   assert.equal(middle.prevented, false);
   // A disabled Close (hypothetical) makes Export the last control; a disabled Export is skipped.
+  // F008b: "Export Excel" is the control before Close.
   d("tabellify-view-close").disabled = true;
+  d("tabellify-view-export-xlsx").disabled = true;
   d("tabellify-view-export").focus();
   const tab2 = key("Tab");
   W.onViewKeydown(tab2);
@@ -2327,6 +2399,7 @@ const SAVED_TEXTS = {
   "tabellify-saved-error-limit-columns": "Too many columns.",
   "tabellify-saved-error-limit-file": "Too large.",
   "tabellify-export-csv": "Export CSV",
+  "tabellify-export-xlsx": "Export Excel",
   "tabellify-view-heading": "View table",
   "tabellify-view-heading-saved": "Saved table",
   "tabellify-view-save": "Save table",
@@ -2445,6 +2518,7 @@ test("007b AC19: entries newest first with name, collection, counts and date as 
   assert.deepEqual(older.querySelectorAll("button").map((b) => [b.dataset.action, b.textContent, b.getAttribute("aria-label")]), [
     ["open", "Open", "Open: Older table"],
     ["export", "Export CSV", "Export CSV: Older table"],
+    ["export-xlsx", "Export Excel", "Export Excel: Older table"],
     ["delete", "Delete", "Delete: Older table"],
   ]);
   assert.equal(d("tabellify-saved-count").textContent, "2");
@@ -2732,10 +2806,10 @@ test("007b AC20: unsaved saved-mode edits are kept per table id; Tab skips hidde
   assert.equal(d("tabellify-view-name").value, "Unsaved edit");
   assert.ok(W.viewDrafts.has("saved:t1"));
   assert.equal(W.viewDrafts.has("saved:t2"), false, "unchanged values are not kept");
-  // Tab order: Name, Description, table area, Save changes, Show live, Export CSV, Close
+  // Tab order: Name, Description, table area, Save changes, Show live, Export CSV, Export Excel, Close
   // (Update snapshot and Save as new table are hidden on the snapshot); hidden buttons are skipped.
   assert.deepEqual([...W.viewFocusOrder()].map((el) => el.id), ["tabellify-view-name", "tabellify-view-description", "tabellify-view-scroll",
-    "tabellify-view-save", "tabellify-view-live", "tabellify-view-export", "tabellify-view-close"].map((id) => d(id).id));
+    "tabellify-view-save", "tabellify-view-live", "tabellify-view-export", "tabellify-view-export-xlsx", "tabellify-view-close"].map((id) => d(id).id));
   d("tabellify-view-save").hidden = true;
   assert.equal(W.viewFocusOrder().includes(d("tabellify-view-save")), false);
   d("tabellify-view-save").hidden = false;
