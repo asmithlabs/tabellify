@@ -62,7 +62,9 @@ when you first save something.
   and item keys, not titles). Created when you
   first move a column or a paper, or click **Reset columns** or **Clear manual order**.
 - **`tables.json`**: your saved tables: Name, Description, settings and a **snapshot that
-  includes paper titles**, item keys, and collection, subcollection, group and tag names.
+  includes paper titles**, item keys, and collection, subcollection, group and tag names. If the
+  cells showed highlight text, it also includes **that text and, if shown, your comments**, and it
+  includes the values of your own columns.
   Created when you first click **Save table**.
 - **`columns.json`**: your own columns and every value you typed in them, by Zotero's internal
   library and item keys. It holds no paper titles. Created when you add your first column. These
@@ -71,6 +73,7 @@ when you first save something.
   stores saved tables in a new format, so the first time you save after updating, it keeps a
   one-time copy of your old `tables.json` under this name. It is never overwritten. See
   [Going back to an older Tabellify](#going-back-to-an-older-tabellify).
+- **`tables.v2.json`**: the same for tables saved with Tabellify 0.3.0.
 - **`.bak` files** (`codebooks.json.bak`, `layout.json.bak`, `tables.json.bak`,
   `columns.json.bak`): the previous
   version of each file, from the second save on. `tables.json.bak` can still contain a table
@@ -81,8 +84,8 @@ when you first save something.
 
 Notes:
 
-- `tables.json` is a **second copy** of your paper titles. Deleting a paper in Zotero does not
-  remove its title from a saved table's snapshot; delete the saved table for that.
+- `tables.json` is a **second copy** of your paper titles, and of highlight text you saved in a
+  table. Deleting a paper or a highlight in Zotero does not remove it from a saved table's snapshot; delete the saved table for that.
 - Every save is done safely: the new file is written next to the old one and then moved into
   place, so a crash during a save does not damage the existing file.
 - Before reading a file, Tabellify checks its size and contents. A file that is damaged, too
@@ -114,6 +117,10 @@ To use your saved tables from before the update with 0.2.x:
 
 Tables saved after the update are not in `tables.v1.json`; they are only in the copy you made
 in step 3.
+
+**Going back to 0.3.0** works the same way, with `tables.v2.json` instead of `tables.v1.json`.
+Tabellify 0.3.0 does not know `columns.json`; it leaves the file alone, so your own columns are
+back when you update again.
 
 ## Removing Tabellify's files and setting
 

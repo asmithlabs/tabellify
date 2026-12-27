@@ -18,7 +18,7 @@ import vm from "node:vm";
 
 const contentDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "content");
 const sandbox = vm.createContext({});
-for (const name of ["tag-monitor-model.js", "selection-model.js", "table-layout-model.js", "saved-tables-model.js", "tables-store.js"]) {
+for (const name of ["tag-monitor-model.js", "selection-model.js", "table-layout-model.js", "custom-columns-model.js", "cell-content-model.js", "saved-tables-model.js", "tables-store.js"]) {
   const file = join(contentDir, name);
   vm.runInContext(readFileSync(file, "utf8"), sandbox, { filename: file });
 }
@@ -104,8 +104,20 @@ function table(id = "t1", name = "Heat test A") {
 }
 /** A 0.2.0 file (schema 1). */
 const sample = (revision = 3) => ({ schemaVersion: 1, revision, nextId: 2, tables: [table()] });
-/** A Feature 011 file (schema 2): the same table, migrated. */
+/** The current file (schema 3): the same table, migrated. */
 const sample2 = (revision = 3) => ({ ...Model.migrate(sample(revision)) });
+/** A 0.3.0 file (schema 2): the current one without the fields of ADR-0030. */
+const sampleV2 = (revision = 3) => {
+  const file = plain(sample2(revision));
+  file.schemaVersion = 2;
+  for (const t of file.tables) {
+    delete t.definition.cellContent;
+    delete t.snapshot.ownColumns;
+    for (const row of t.snapshot.rows) delete row.own;
+  }
+  return file;
+};
+const V2_COPY = "/data/tabellify/tables.v2.json";
 const tableV2 = (id, name) => plain(Model.copyTable(table(id, name)));
 
 test("AC18: a missing file loads as empty data; nothing is read twice or written", async () => {
@@ -125,7 +137,7 @@ test("AC18: a valid file loads as a clean copy with its revision", async () => {
   const result = await Store.load(fs, DIR);
   assert.equal(result.status, "ok");
   assert.equal(result.existed, true);
-  assert.equal(result.fromVersion, 2);
+  assert.equal(result.fromVersion, 3);
   assert.deepEqual(plain(result.data), plain(sample2(3)));
   assert.deepEqual(fs.writes(), []);
 });
@@ -136,7 +148,7 @@ test("F011 AC19: loading a schema 1 file migrates it in memory and writes nothin
   const result = await Store.load(fs, DIR);
   assert.equal(result.status, "ok");
   assert.equal(result.fromVersion, 1);
-  assert.equal(result.data.schemaVersion, 2);
+  assert.equal(result.data.schemaVersion, 3);
   assert.deepEqual(plain(result.data.tables[0].definition.selection), { include: ["1/COLL0001"], exclude: [] });
   assert.deepEqual(fs.writes(), []);
   assert.deepEqual(fs.calls.map((c) => c[0]), ["stat", "readJSON"]);
@@ -151,7 +163,8 @@ test("AC18: invalid JSON, invalid data, an unreadable file and a newer file are 
     [{ [FILE]: JSON.stringify({ ...sample(), nextId: 1 }) }, {}, "invalid"],
     [{ [FILE]: JSON.stringify(sample()) }, { failRead: true }, "invalid"],
     [{ [FILE]: JSON.stringify({ ...sample(), schemaVersion: 2 }) }, {}, "invalid"], // schema 1 tables in a schema 2 file
-    [{ [FILE]: JSON.stringify({ ...sample(), schemaVersion: 3 }) }, {}, "newer"],
+    [{ [FILE]: JSON.stringify({ ...sampleV2(), schemaVersion: 3 }) }, {}, "invalid"], // and the other way
+    [{ [FILE]: JSON.stringify({ ...sample(), schemaVersion: 4 }) }, {}, "newer"],
   ];
   for (const [files, opts, status] of cases) {
     const fs = fakeFs(files, opts);
@@ -183,27 +196,27 @@ test("AC18: save with the loaded revision writes once (tmpPath + backupFile, rev
   assert.equal(result.status, "saved");
   assert.equal(result.path, FILE);
   assert.equal(result.data.revision, 4);
-  assert.equal(result.v1Copy, undefined, "a schema 2 file on disk needs no copy");
+  assert.equal(result.oldCopy, undefined, "a schema 3 file on disk needs no copy");
   assert.deepEqual(plain(fs.writes()), [
     ["makeDirectory", DIR],
     ["writeJSON", FILE, { tmpPath: FILE + ".tmp", backupFile: FILE + ".bak" }],
   ]);
   const written = JSON.parse(fs.files.get(FILE));
   assert.equal(written.revision, 4);
-  assert.equal(written.schemaVersion, 2);
+  assert.equal(written.schemaVersion, 3);
   assert.deepEqual(written.tables.map((t) => t.id), ["t1", "t2"]);
   assert.deepEqual(JSON.parse(fs.files.get(FILE + ".bak")), plain(sample2(3)), "the previous file is kept as .bak");
   assert.deepEqual(plain(result.data), written);
 });
 
-test("F011 AC19: the first save over a schema 1 file writes tables.v1.json (mode create) with the data read, then tables.json as schema 2", async () => {
+test("F011 AC19: the first save over a schema 1 file writes tables.v1.json (mode create) with the data read, then tables.json as schema 3", async () => {
   const text = JSON.stringify(sample(3));
   const fs = fakeFs({ [FILE]: text });
   const loaded = await Store.load(fs, DIR);
   const added = Model.addTable(loaded.data, { name: "B", description: "", definition: tableV2().definition, snapshot: tableV2().snapshot }, NOW);
   const result = await Store.saveData(fs, DIR, added.data, 3);
   assert.equal(result.status, "saved");
-  assert.deepEqual(plain(result.v1Copy), { path: V1_COPY, ok: true });
+  assert.deepEqual(plain(result.oldCopy), { name: "tables.v1.json", path: V1_COPY, ok: true });
   assert.deepEqual(plain(fs.writes()), [
     ["makeDirectory", DIR],
     ["writeJSON", V1_COPY, { mode: "create" }],
@@ -213,14 +226,14 @@ test("F011 AC19: the first save over a schema 1 file writes tables.v1.json (mode
   assert.equal(fs.files.get(V1_COPY), text);
   assert.equal(fs.files.get(FILE + ".bak"), text);
   const written = JSON.parse(fs.files.get(FILE));
-  assert.equal(written.schemaVersion, 2);
+  assert.equal(written.schemaVersion, 3);
   assert.equal(written.revision, 4);
   assert.deepEqual(written.tables[0].definition.selection, { include: ["1/COLL0001"], exclude: [] });
 
-  // A second save: the file on disk is schema 2 now, so no copy is attempted.
+  // A second save: the file on disk is schema 3 now, so no copy is attempted.
   const again = await Store.saveData(fs, DIR, result.data, 4);
   assert.equal(again.status, "saved");
-  assert.equal(again.v1Copy, undefined);
+  assert.equal(again.oldCopy, undefined);
   assert.equal(fs.writes().filter((c) => c[0] === "writeJSON" && c[1] === V1_COPY).length, 1, "the copy is written once");
   assert.equal(fs.files.get(V1_COPY), text);
 });
@@ -230,16 +243,39 @@ test("F011 AC19: an existing tables.v1.json is never overwritten; a failed copy 
   const fs = fakeFs({ [FILE]: JSON.stringify(sample(3)), [V1_COPY]: older });
   const result = await Store.saveData(fs, DIR, sample2(3), 3);
   assert.equal(result.status, "saved");
-  assert.equal(result.v1Copy.ok, false);
-  assert.equal(result.v1Copy.error.name, "NoModificationAllowedError");
+  assert.equal(result.oldCopy.ok, false);
+  assert.equal(result.oldCopy.error.name, "NoModificationAllowedError");
   assert.equal(fs.files.get(V1_COPY), older, "never overwritten");
-  assert.equal(JSON.parse(fs.files.get(FILE)).schemaVersion, 2);
+  assert.equal(JSON.parse(fs.files.get(FILE)).schemaVersion, 3);
 
   const failing = fakeFs({ [FILE]: JSON.stringify(sample(3)) }, { failCopy: true });
   const r = await Store.saveData(failing, DIR, sample2(3), 3);
   assert.equal(r.status, "saved");
-  assert.equal(r.v1Copy.ok, false);
+  assert.equal(r.oldCopy.ok, false);
   assert.equal(failing.files.has(V1_COPY), false);
+});
+
+test("ADR-0030: the first save over a 0.3.0 file (schema 2) keeps it once as tables.v2.json", async () => {
+  const text = JSON.stringify(sampleV2(3));
+  const fs = fakeFs({ [FILE]: text });
+  const loaded = await Store.load(fs, DIR);
+  assert.equal(loaded.fromVersion, 2);
+  assert.deepEqual(plain(loaded.data), plain(sample2(3)));
+  assert.deepEqual(fs.writes(), [], "loading writes nothing");
+  const result = await Store.saveData(fs, DIR, loaded.data, 3);
+  assert.equal(result.status, "saved");
+  assert.deepEqual(plain(result.oldCopy), { name: "tables.v2.json", path: V2_COPY, ok: true });
+  assert.equal(fs.files.get(V2_COPY), text, "exactly the old file");
+  assert.equal(fs.files.has(V1_COPY), false);
+  assert.equal(JSON.parse(fs.files.get(FILE)).schemaVersion, 3);
+  // Once only.
+  assert.equal((await Store.saveData(fs, DIR, result.data, 4)).oldCopy, undefined);
+  // An existing copy stays, and the save still goes on.
+  const again = fakeFs({ [FILE]: text, [V2_COPY]: "older" });
+  const second = await Store.saveData(again, DIR, loaded.data, 3);
+  assert.equal(second.status, "saved");
+  assert.equal(second.oldCopy.ok, false);
+  assert.equal(again.files.get(V2_COPY), "older");
 });
 
 test("F011 AC19: no copy when there is no file yet, or the save is refused", async () => {
@@ -247,14 +283,14 @@ test("F011 AC19: no copy when there is no file yet, or the save is refused", asy
   const added = Model.addTable(Model.emptyData(), { name: "A", description: "", definition: tableV2().definition, snapshot: tableV2().snapshot }, NOW);
   const first = await Store.saveData(empty, DIR, added.data, 0);
   assert.equal(first.status, "saved");
-  assert.equal(first.v1Copy, undefined);
+  assert.equal(first.oldCopy, undefined);
   assert.equal(empty.files.has(V1_COPY), false);
   // A conflict (another revision on disk) or invalid data writes nothing, the copy included.
   const conflict = fakeFs({ [FILE]: JSON.stringify(sample(5)) });
   assert.equal((await Store.saveData(conflict, DIR, sample2(3), 3)).status, "conflict");
   assert.deepEqual(conflict.writes(), []);
   const invalid = fakeFs({ [FILE]: JSON.stringify(sample(3)) });
-  assert.equal((await Store.saveData(invalid, DIR, sample(3), 3)).status, "error", "schema 1 shaped tables are not saved as schema 2");
+  assert.equal((await Store.saveData(invalid, DIR, sample(3), 3)).status, "error", "schema 1 shaped tables are not saved as schema 3");
   assert.deepEqual(invalid.writes(), []);
 });
 
@@ -273,7 +309,7 @@ test("AC18: another revision, an invalid or a newer file on disk → conflict, n
     { [FILE]: "{ broken" },
     { [FILE]: JSON.stringify({ ...sample(3), tables: "x" }) },
     { [FILE]: JSON.stringify({ ...sample(3), schemaVersion: 2 }) },
-    { [FILE]: JSON.stringify({ ...sample2(3), schemaVersion: 3 }) },
+    { [FILE]: JSON.stringify({ ...sample2(3), schemaVersion: 4 }) },
   ];
   for (const files of cases) {
     const fs = fakeFs(files);
@@ -308,7 +344,7 @@ test("AC18: invalid data or a too-large file → error, nothing written", async 
     description,
     snapshot: {
       ...tableV2().snapshot,
-      rows: Array.from({ length: 120 }, (_, j) => ({ itemKey: `K${j}`, title: "x".repeat(2000), untitled: false, present: [0], subcollections: [] })),
+      rows: Array.from({ length: 120 }, (_, j) => ({ itemKey: `K${j}`, title: "x".repeat(2000), untitled: false, present: [0], subcollections: [], own: [] })),
     },
   }));
   const big = { nextId: 101, tables };

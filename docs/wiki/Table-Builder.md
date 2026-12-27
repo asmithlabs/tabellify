@@ -44,7 +44,7 @@ its ✓ when there is no text to show, for example when the tag is only on the p
 an image. A very long highlight is cut after 8 lines; [**View table**](Saved-Tables) and
 [**Export CSV**](Export) have all of it.
 
-A **saved table** keeps only the ✓ marks, not the text. Tabellify remembers your choice.
+A **saved table** keeps the text as it was when you saved it. Tabellify remembers your choice.
 
 ## Your own columns
 
@@ -65,8 +65,8 @@ For facts that are not a highlight, such as study design, sample size or "includ
 - Changing a type or a choice never deletes values. One that no longer fits is shown in red.
 - Click a column's header to sort by it. Empty cells come last. While you type, rows stay where
   they are; the order is updated the next time the table is drawn.
-- **View table** and the [exports](Export) include the columns. A saved table leaves them out for
-  now.
+- **View table**, the [exports](Export) and [saved tables](Saved-Tables) include the columns. A saved
+  table keeps the values as they were when you saved it.
 - The values are kept in Tabellify's own file `columns.json` on this computer. **Zotero does not
   sync them**, so include that file in your backup. See
   [Data Safety and Privacy](Data-Safety-and-Privacy).
@@ -227,7 +227,6 @@ layout, your changes are not saved and the file is left alone; see
 
 These are not available yet:
 
-- **Highlight text in saved tables.**
 - **More column options:** hiding columns and column widths.
 
 One row per highlight, instead of one row per paper, is an open question and not planned

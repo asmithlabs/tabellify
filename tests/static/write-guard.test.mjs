@@ -194,24 +194,26 @@ function sourceFiles(skip) {
     .map(([rel, f]) => [rel, readFileSync(f, "utf8")]);
 }
 
-test("F007b AC22 / ADR-0018 §5 / F011 AC19 (ADR-0027 §2): tables-store.js writes only tables.json and, once, tables.v1.json", () => {
+test("F007b AC22 / ADR-0018 §5 / F011 AC19 (ADR-0027 §2): tables-store.js writes only tables.json and, once each, tables.v1.json and tables.v2.json (ADR-0030)", () => {
   const raw = readFileSync(join(srcDir, "content/tables-store.js"), "utf8");
   const code = codeOnly(raw);
   const count = (re) => (code.match(re) ?? []).length;
   assert.match(code, /FILE_NAME:\s*"tables\.json"/);
   assert.match(code, /V1_COPY_NAME:\s*"tables\.v1\.json"/);
+  assert.match(code, /V2_COPY_NAME:\s*"tables\.v2\.json"/);
   // Exactly two writes (F011): the data, to the store's own path with .tmp and .bak next to
-  // it, and the one-time copy of a schema 1 file with mode "create" (never overwrites; the
+  // it, and the one-time copy of an older file (schema 1 or 2) with mode "create" (never overwrites; the
   // same pattern as codebook-store.js's codebooks.v1.json).
   assert.equal(count(/\bfs\.writeJSON\(/g), 2, "exactly two fs.writeJSON( calls");
   assert.match(code, /writeJSON\(path, clean, \{ tmpPath: path \+ "\.tmp", backupFile: path \+ "\.bak" \}\)/);
   assert.match(code, /const path = fs\.join\(dir, this\.FILE_NAME\);/);
-  assert.match(code, /await fs\.writeJSON\(copyPath, onDiskV1, \{ mode: "create" \}\);/);
-  assert.match(code, /const copyPath = fs\.join\(dir, this\.V1_COPY_NAME\);/);
-  // The copy is the schema 1 data read from tables.json itself, and only that.
-  assert.match(code, /if \(onDisk\.schemaVersion === 1\) onDiskV1 = onDisk;/);
-  assert.equal(count(/\bonDiskV1 = (?!null;)/g), 1, "onDiskV1 is assigned once (besides its null start)");
-  assert.equal(count(/\blet onDiskV1 = null;/g), 1);
+  assert.match(code, /await fs\.writeJSON\(copyPath, onDiskOld, \{ mode: "create" \}\);/);
+  assert.match(code, /const name = onDiskOld\.schemaVersion === 1 \? this\.V1_COPY_NAME : this\.V2_COPY_NAME;/);
+  assert.match(code, /const copyPath = fs\.join\(dir, name\);/);
+  // The copy is the older data read from tables.json itself, and only that.
+  assert.match(code, /if \(onDisk\.schemaVersion < TabellifySavedTables\.SCHEMA_VERSION\) onDiskOld = onDisk;/);
+  assert.equal(count(/\bonDiskOld = (?!null;)/g), 1, "onDiskOld is assigned once (besides its null start)");
+  assert.equal(count(/\blet onDiskOld = null;/g), 1);
   // The only IOUtils members are the read, the write and the folder creation of
   // platformFs (as in layout-store.js), plus the read-only size check (SEC-014); never
   // remove, move or copy.

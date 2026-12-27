@@ -52,7 +52,7 @@ Tabellify turns **curated tags** into **structured literature tables** inside Zo
 | F005 | Tag monitor: used / remaining curated tags for a collection; 005b "Tabellify tags" item pane / reader section, 005c table layout, 005d design system | Done (v0.1.0) |
 | F006 | Table builder: rows = papers, columns = (super-)tags, preview grid; 006a workspace restructure, 006b tag autocomplete, 006c drag regrouping | Done (v0.1.0) for 006a–006c |
 | 006d | Highlight text in table cells (the original F006 addition); spec `docs/features/006d-cell-content.md` | Built, waiting for the owner's smoke test |
-| F007 | Save / list / edit / delete table configurations (persistent); 007a "View table" modal, 007b saved tables | Done (v0.1.0) |
+| F007 | Save / list / edit / delete table configurations (persistent); 007a "View table" modal, 007b saved tables, 007c highlight text and own columns in them | Done (v0.1.0) for 007a and 007b; 007c built, waiting for the owner's smoke test |
 | F008 | CSV export (then optional XLSX) | Done (v0.1.0) for CSV; XLSX (F008b) built, waiting for the owner's smoke test |
 | F009 | Column customization: user-created columns, drag-and-drop reorder, column types | Built, waiting for the owner's smoke test |
 | F010+ | AI-assisted extraction and classification. Owner's v2 idea: the user picks Claude or ChatGPT and enters their own API key, and the AI fills highlights from the table (exact behaviour to be specified; any library write needs a spec) | Planned (v2) |

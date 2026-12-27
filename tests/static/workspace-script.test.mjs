@@ -293,7 +293,7 @@ test("F006d AC9: the Cells show list: markup, Fluent IDs, one option per mode, l
     [["presence", "presence"], ["highlights", "highlights"], ["comments", "comments"]]);
   assert.match(xhtml, /<html:label for="tabellify-cell-content" data-l10n-id="tabellify-cell-content-label">/);
   for (const id of ["label", "presence", "highlights", "comments"]) assert.ok(ftlIds.has(`tabellify-cell-content-${id}`), id);
-  assert.ok(ftlIds.has("tabellify-cell-page") && ftlIds.has("tabellify-view-cells-not-saved"));
+  assert.ok(ftlIds.has("tabellify-cell-page"));
   assert.match(js, /cellSelect\.addEventListener\("change", this\.onCellContentChange\)/);
   const onUnload = /onUnload:\s*\(\)\s*=>\s*\{([\s\S]*?)\n {2}\},/.exec(js)?.[1] ?? "";
   assert.match(onUnload, /removeEventListener\("change", TabellifyWorkspace\.onCellContentChange\)/);
@@ -1136,7 +1136,7 @@ test("F009: OWN_STRINGS and the model's ERR ids exist in tabellify.ftl and are f
   const errors = [...(/ERR: \{([\s\S]*?)\}/.exec(code("content/custom-columns-model.js"))?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]);
   assert.equal(errors.length, 8);
   for (const id of errors) assert.ok(ids.includes(id), `${id} is not in OWN_STRINGS`);
-  for (const id of ["tabellify-own-delete-question", "tabellify-own-columns", "tabellify-view-own-not-saved"]) assert.ok(ftlIds.has(id), id);
+  for (const id of ["tabellify-own-delete-question", "tabellify-own-columns", "tabellify-view-saved-shortened"]) assert.ok(ftlIds.has(id), id);
   assert.match(js, /await this\.formatStrings\(this\.OWN_STRINGS\)/);
   // Every type in the list has its label.
   for (const type of ["text", "number", "choice", "yesno"]) {
