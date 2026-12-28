@@ -114,7 +114,8 @@ the main window).
     `codebooks.v1.json` is a one-time copy of an old schema 1 file (`mode: "create"`).
   - `layout.json` — column and paper order (schema 3, mixed top-level order; ADR-0014 /
     ADR-0019).
-  - `tables.json` — saved tables (schema 2; F007b / F011, ADR-0018 / ADR-0027).
+  - `tables.json` — saved tables (schema 3; F007b, F011, F007c; ADR-0018, ADR-0027, ADR-0030);
+    `tables.v1.json` and `tables.v2.json` are one-time copies of older files (`mode: "create"`).
   - `columns.json` — the user's own columns and values (schema 1; F009, ADR-0029).
   - Two preferences: `extensions.tabellify.countItemTags` ("Also count tags on the paper
     itself") and `extensions.tabellify.cellContent` ("Cells show", F006d).

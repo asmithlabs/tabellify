@@ -15,7 +15,7 @@ import vm from "node:vm";
 
 const contentDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "content");
 const sandbox = vm.createContext({});
-for (const name of ["codebook-model.js", "tag-monitor-model.js", "selection-model.js", "table-layout-model.js", "csv-model.js", "saved-tables-model.js"]) {
+for (const name of ["codebook-model.js", "tag-monitor-model.js", "selection-model.js", "table-layout-model.js", "custom-columns-model.js", "cell-content-model.js", "csv-model.js", "saved-tables-model.js"]) {
   const file = join(contentDir, name);
   vm.runInContext(readFileSync(file, "utf8"), sandbox, { filename: file });
 }
@@ -144,9 +144,9 @@ function broken(change) {
 // ---------------------------------------------------------------------------------------
 
 test("AC14: the model loads in an empty sandbox; emptyData is valid; a full file is valid", () => {
-  // Feature 011: the model writes schema 2 and still reads a schema 1 file.
-  assert.equal(S.SCHEMA_VERSION, 2);
-  assert.deepEqual(plain(S.emptyData()), { schemaVersion: 2, revision: 0, nextId: 1, tables: [] });
+  // ADR-0030: the model writes schema 3 and still reads schema 1 and 2 files.
+  assert.equal(S.SCHEMA_VERSION, 3);
+  assert.deepEqual(plain(S.emptyData()), { schemaVersion: 3, revision: 0, nextId: 1, tables: [] });
   assert.deepEqual(plain(S.validate(S.emptyData())), { ok: true });
   assert.deepEqual(plain(S.validate(validFile())), { ok: true });
   assert.deepEqual(plain(S.LIMITS), { tables: 100, rows: 5000, columns: 500, name: 200, description: 2000, title: 2000, fileChars: 20000000 });
@@ -215,9 +215,9 @@ test("AC14: each validation rule rejects, with a reason that names no field valu
   }
 });
 
-test("AC14: schemaVersion 3 is newer; a __proto__ key in tagOrder stays an own key; migrate copies", () => {
-  // Feature 011: schema 2 is now the current version, so 3 is "made by a newer Tabellify".
-  const newer = S.validate({ schemaVersion: 3, revision: 0, anything: true });
+test("AC14: schemaVersion 4 is newer; a __proto__ key in tagOrder stays an own key; migrate copies", () => {
+  // ADR-0030: schema 3 is now the current version, so 4 is "made by a newer Tabellify".
+  const newer = S.validate({ schemaVersion: 4, revision: 0, anything: true });
   assert.equal(newer.ok, false);
   assert.equal(newer.newer, true);
 
@@ -267,7 +267,7 @@ test("AC15: buildSnapshot → snapshotView keeps columns, blocks, rows, ✓, k a
     const data = monitorData();
     const built = S.buildSnapshot(frozen(view), { keyOf: keyOf(data), collectionName: "F005 test", takenAt: NOW });
     assert.equal(built.ok, true, name);
-    assert.deepEqual(plain(S.validate({ schemaVersion: 2, revision: 0, nextId: 2, tables: [{
+    assert.deepEqual(plain(S.validate({ schemaVersion: 3, revision: 0, nextId: 2, tables: [{
       id: "t1", name: "x", description: "", createdAt: NOW, updatedAt: NOW,
       definition: S.buildDefinition({ collectionKey: "1/COLL0001", codebookId: "c1", columnLayout: null, sort: { key: "count", direction: "asc" }, manualOrder: null, countItemTags: false }),
       snapshot: built.snapshot,
@@ -296,9 +296,9 @@ test("AC15: blocks: group names, null for ungrouped runs, present as column inde
     { group: "Outcome", tags: ["Mortality"] },
   ]);
   const paper1 = snapshot.rows.find((r) => r.itemKey === "ITEM0101");
-  assert.deepEqual(plain(paper1), { itemKey: "ITEM0101", title: "Paper 1", untitled: false, present: [0, 4], subcollections: [] });
+  assert.deepEqual(plain(paper1), { itemKey: "ITEM0101", title: "Paper 1", untitled: false, present: [0, 4], subcollections: [], own: [] });
   const untitled = snapshot.rows.find((r) => r.itemKey === "ITEM0103");
-  assert.deepEqual(plain(untitled), { itemKey: "ITEM0103", title: "", untitled: true, present: [3], subcollections: [] });
+  assert.deepEqual(plain(untitled), { itemKey: "ITEM0103", title: "", untitled: true, present: [3], subcollections: [], own: [] });
   assert.equal(snapshot.subcollectionColumn, false);
   assert.equal(snapshot.takenAt, NOW);
   assert.equal(snapshot.collectionName, "F005 test");
@@ -423,7 +423,7 @@ test("AC16: buildDefinition copies and cleans the layout; manual order only when
   assert.deepEqual(plain(d), {
     selection: { include: ["1/COLL0001"], exclude: [] }, codebookId: "c1",
     columnLayout: { topOrder: [{ group: "g2" }, { tag: "age" }], tagOrder: { g2: ["b", "a"] } },
-    sort: { key: "manual", direction: "asc" }, manualOrder: ["K1", "K2"], countItemTags: true,
+    sort: { key: "manual", direction: "asc" }, manualOrder: ["K1", "K2"], countItemTags: true, cellContent: "presence",
   });
   assert.notEqual(d.columnLayout.topOrder, layout.topOrder);
   const sorted = S.buildDefinition({ collectionKey: "1/C", codebookId: "c1", columnLayout: null, sort: { key: "title", direction: "desc" }, manualOrder: ["K1"], countItemTags: false });
@@ -666,10 +666,10 @@ test("F011 AC18: schema 2 validation refuses bad selections and Subcollection da
   assert.equal(S.validate(v1WithColumn).ok, false);
 });
 
-test("F011 AC18: migration 1 → 2: collectionKey becomes a selection; every row gets subcollections: []", () => {
+test("F011 AC18 / ADR-0030: migration from 1: collectionKey becomes a selection; every row gets subcollections: []", () => {
   const v1 = frozen(validFile());
   const v2 = S.migrate(v1);
-  assert.equal(v2.schemaVersion, 2);
+  assert.equal(v2.schemaVersion, 3);
   assert.equal(v2.revision, 4);
   assert.equal(v2.nextId, 3);
   assert.deepEqual(plain(v2.tables[0].definition.selection), { include: ["1/ABCD2345"], exclude: [] });
@@ -685,24 +685,26 @@ test("F011 AC18: migration 1 → 2: collectionKey becomes a selection; every row
   for (const [i, t] of after.tables.entries()) {
     const old = before.tables[i];
     assert.deepEqual({ ...t, definition: undefined, snapshot: undefined }, { ...old, definition: undefined, snapshot: undefined });
-    const { selection, ...restDef } = t.definition;
+    const { selection, cellContent, ...restDef } = t.definition;
+    assert.equal(cellContent, "presence");
+    assert.deepEqual(t.snapshot.ownColumns, []);
     const { collectionKey, ...oldRestDef } = old.definition;
     assert.deepEqual(restDef, oldRestDef);
     assert.deepEqual(t.snapshot.blocks, old.snapshot.blocks);
-    assert.deepEqual(t.snapshot.rows.map(({ subcollections, ...r }) => r), old.snapshot.rows);
+    assert.deepEqual(t.snapshot.rows.map(({ subcollections, own, ...r }) => r), old.snapshot.rows);
   }
-  // The result is a valid schema 2 file, and the snapshot looks exactly as before.
+  // The result is a valid schema 3 file, and the snapshot looks exactly as before.
   assert.deepEqual(plain(S.validate(v2)), { ok: true });
   const view = S.snapshotView(v2.tables[0].snapshot);
   assert.equal(view.subcollectionColumn, false);
   assert.equal(Csv.build(view, LABELS).text, Csv.build(S.snapshotView(S.copySnapshot(validFile().tables[0].snapshot)), LABELS).text);
 });
 
-test("F011 AC18: schema 3 is newer; migrate refuses an unknown version", () => {
-  const r = S.validate({ ...validFileV2(), schemaVersion: 3 });
+test("F011 AC18 / ADR-0030: schema 4 is newer; migrate refuses an unknown version", () => {
+  const r = S.validate({ ...validFileV2(), schemaVersion: 4 });
   assert.equal(r.ok, false);
   assert.equal(r.newer, true);
-  assert.throws(() => S.migrate({ ...validFileV2(), schemaVersion: 3 }));
+  assert.throws(() => S.migrate({ ...validFileV2(), schemaVersion: 4 }));
 });
 
 test("F011 AC18: buildSnapshot keeps the Subcollection column, cut to 50 parts of 500 characters", () => {
@@ -726,8 +728,8 @@ test("F011 AC18: buildSnapshot keeps the Subcollection column, cut to 50 parts o
   assert.deepEqual(plain(snapshot.rows[3].subcollections), []);
   assert.equal(snapshot.collectionName.length, 2000);
   assert.ok(snapshot.collectionName.endsWith("…"));
-  // Valid as part of a schema 2 file; round-trips through snapshotView into the same CSV.
-  const file = { schemaVersion: 2, revision: 0, nextId: 2, tables: [{
+  // Valid as part of a schema 3 file; round-trips through snapshotView into the same CSV.
+  const file = { schemaVersion: 3, revision: 0, nextId: 2, tables: [{
     id: "t1", name: "x", description: "", createdAt: NOW, updatedAt: NOW,
     definition: S.buildDefinition({ selection: { include: ["1/B", "1/A"], exclude: [] }, codebookId: "c1", columnLayout: null, sort: { key: "subcollection", direction: "asc" }, manualOrder: null, countItemTags: false }),
     snapshot,
@@ -791,4 +793,132 @@ test("F011 AC18: listTables matches by selection key: a single-collection table 
   assert.deepEqual(plain(S.listTables(data, "sel:1/PHEN|1/ARCH").map((e) => e.name)), ["excl"]);
   assert.deepEqual(plain(S.listTables(data, "1/PHEN").map((e) => e.name)), []);
   assert.equal(S.listTables(data, null).length, 3);
+});
+
+// ---------------------------------------------------------------------------------------
+// ADR-0030: schema 3, highlight text and own columns in a snapshot
+// ---------------------------------------------------------------------------------------
+
+const passage = (text, comment = "", page = "") => ({ text, comment, page });
+
+/** A view whose cells show text, with two own columns, like the page gives it. */
+const richView = () => ({
+  groups: [{ id: "g1", name: "Exposure", tags: ["Heat index", "Temperature"] }],
+  counting: true,
+  subcollectionColumn: false,
+  ownColumns: [{ id: "u1", name: "Design", type: "choice", choices: ["Cohort"] }, { id: "u2", name: "Size", type: "number" }],
+  papers: [
+    {
+      id: 1, title: "A", untitled: false, count: 2, total: 2, groups: [{ present: ["Heat index", "Temperature"] }], own: ["Cohort", "500"],
+      cells: new Map([["Heat index", [passage("Daily maximum", "check", "4"), passage("Night minimum", "", "9")]], ["Temperature", []]]),
+    },
+    { id: 2, title: "B", untitled: false, count: 0, total: 2, groups: [{ present: [] }], own: ["", ""], cells: new Map() },
+  ],
+});
+const richBuild = (view = richView()) => S.buildSnapshot(view, { keyOf: (p) => `K${p.id}`, collectionName: "C", takenAt: NOW });
+const richFile = (snapshot) => ({ schemaVersion: 3, revision: 0, nextId: 2, tables: [{
+  id: "t1", name: "x", description: "", createdAt: NOW, updatedAt: NOW,
+  definition: S.buildDefinition({ collectionKey: "1/A", codebookId: "c1", columnLayout: null, sort: { key: "own:u2", direction: "asc" }, manualOrder: null, countItemTags: false, cellContent: "comments" }),
+  snapshot,
+}] });
+
+test("ADR-0030: the snapshot keeps the text of the cells and the own columns; the exports of it are the same", () => {
+  const view = richView();
+  const { snapshot, shortened } = richBuild(view);
+  assert.equal(shortened, 0);
+  assert.deepEqual(plain(snapshot.ownColumns), [{ name: "Design", type: "choice" }, { name: "Size", type: "number" }]);
+  assert.deepEqual(plain(snapshot.rows), [
+    { itemKey: "K1", title: "A", untitled: false, present: [0, 1], subcollections: [], own: ["Cohort", "500"],
+      cells: { 0: [passage("Daily maximum", "check", "4"), passage("Night minimum", "", "9")] } },
+    { itemKey: "K2", title: "B", untitled: false, present: [], subcollections: [], own: ["", ""] },
+  ]);
+  const file = richFile(snapshot);
+  assert.deepEqual(plain(S.validate(file)), { ok: true });
+  assert.equal(file.tables[0].definition.cellContent, "comments");
+  // Through the file and back: the same table.
+  const back = S.snapshotView(S.migrate(plain(file)).tables[0].snapshot);
+  const labels = { ...LABELS, own: "Your columns", page: "p." };
+  assert.equal(Csv.build(back, labels).text, Csv.build(view, labels).text);
+  assert.ok(Csv.build(back, labels).text.includes("Daily maximum (p. 4) [check]\nNight minimum (p. 9)"));
+  const Own = sandbox.TabellifyCustomColumns;
+  assert.equal(Own.fits(back.ownColumns[0], "Cohort"), true, "a saved choice is not marked as wrong");
+  assert.equal(S.listTables(file, null)[0].columns, 4);
+});
+
+test("ADR-0030: long cells are shortened and counted: 20 passages, 2000 characters each", () => {
+  const view = richView();
+  view.papers[0].cells = new Map([
+    ["Heat index", Array.from({ length: 25 }, (_, i) => passage(`p${i}`))],
+    ["Temperature", [passage("x".repeat(3000), "y".repeat(2000), "z".repeat(200))]],
+  ]);
+  const { snapshot, shortened } = richBuild(view);
+  assert.equal(shortened, 2);
+  assert.equal(snapshot.rows[0].cells[0].length, 20);
+  const [cut] = snapshot.rows[0].cells[1];
+  assert.equal(cut.text.length, 2000);
+  assert.ok(cut.text.endsWith("…"));
+  assert.equal(cut.comment, "y".repeat(2000));
+  assert.equal(cut.page.length, 100);
+  assert.deepEqual(plain(S.validate(richFile(snapshot))), { ok: true });
+});
+
+test("ADR-0030: validate refuses wrong cells and own columns, and new fields in an older file", () => {
+  const good = plain(richFile(richBuild().snapshot));
+  const broken = (change) => { const f = plain(good); change(f.tables[0].snapshot, f.tables[0].definition, f); return S.validate(f); };
+  assert.equal(broken(() => {}).ok, true);
+  for (const [name, change] of Object.entries({
+    "unknown cellContent": (s, d) => { d.cellContent = "all"; },
+    "no cellContent": (s, d) => { delete d.cellContent; },
+    "no ownColumns": (s) => { delete s.ownColumns; },
+    "own column with an id": (s) => { s.ownColumns[0].id = "u1"; },
+    "own column of an unknown type": (s) => { s.ownColumns[0].type = "date"; },
+    "own column without a name": (s) => { s.ownColumns[0].name = ""; },
+    "own too short": (s) => { s.rows[0].own = ["x"]; },
+    "own not text": (s) => { s.rows[0].own = ["x", 5]; },
+    "cells a list": (s) => { s.rows[0].cells = []; },
+    "cell of a column without ✓": (s) => { s.rows[1].cells = { 0: [passage("SECRET")] }; },
+    "cell key not a plain number": (s) => { s.rows[0].cells = { "00": [passage("SECRET")] }; },
+    "empty cell": (s) => { s.rows[0].cells = { 0: [] }; },
+    "too many passages": (s) => { s.rows[0].cells = { 0: Array.from({ length: 21 }, () => passage("SECRET")) }; },
+    "passage with another field": (s) => { s.rows[0].cells = { 0: [{ ...passage("SECRET"), html: "x" }] }; },
+    "passage too long": (s) => { s.rows[0].cells = { 0: [passage("x".repeat(2001))] }; },
+    "schema 2 with the new fields": (s, d, f) => { f.schemaVersion = 2; },
+  })) {
+    const result = broken(change);
+    assert.equal(result.ok, false, name);
+    assert.ok(!result.reason.includes("SECRET"), name);
+  }
+});
+
+test("ADR-0030: migration from 2: ✓ only, no own columns, the snapshot looks as before", () => {
+  const before = frozen(validFileV2());
+  const after = S.migrate(before);
+  assert.deepEqual(plain(S.validate(before)), { ok: true }, "a schema 2 file is still read");
+  assert.equal(after.schemaVersion, 3);
+  assert.deepEqual(plain(S.validate(after)), { ok: true });
+  assert.equal(after.tables[0].definition.cellContent, "presence");
+  assert.deepEqual(plain(after.tables[0].snapshot.ownColumns), []);
+  assert.deepEqual(plain(after.tables[0].snapshot.rows.map(({ own, ...r }) => r)), before.tables[0].snapshot.rows);
+});
+
+test("ADR-0030: liveView gives today's text and own values, in the saved own-column order", () => {
+  const data = {
+    libraryID: 1, scopeIds: [1], keys: new Map([[101, "AAAA1111"], [102, "BBBB2222"]]),
+    collections: [{ id: 1, parentID: false, name: "C", key: "1/C" }],
+    papers: [
+      { id: 101, title: "A", collectionId: 1, itemTags: [], annotationTags: [{ tag: "Mortality" }], highlights: [{ text: "Deaths rose", comment: "", page: "7", tags: [{ tag: "Mortality" }] }] },
+      { id: 102, title: "B", collectionId: 1, itemTags: [], annotationTags: [], highlights: [] },
+    ],
+  };
+  const ownData = { columns: [{ id: "u2", name: "Size", type: "number" }], values: { "1/AAAA1111": { u2: "500" }, "1/BBBB2222": { u2: "90" } } };
+  const definition = (cellContent) => S.buildDefinition({ collectionKey: "1/C", codebookId: "c1", columnLayout: null, sort: { key: "own:u2", direction: "asc" }, manualOrder: null, countItemTags: false, cellContent });
+  const codebook = codebookData(GROUPS);
+  const live = S.liveView({ codebook, monitorData: data, definition: definition("highlights"), snapshot: null, ownData });
+  assert.deepEqual(plain(live.view.papers.map((p) => [p.title, p.own])), [["B", ["90"]], ["A", ["500"]]]);
+  assert.deepEqual(plain(live.view.papers[1].cells.get("Mortality")), [passage("Deaths rose", "", "7")]);
+  assert.deepEqual(plain(live.view.ownColumns.map((c) => c.name)), ["Size"]);
+  // ✓ only, and the own column is gone: no cells, the default sort.
+  const bare = S.liveView({ codebook, monitorData: data, definition: definition("presence"), snapshot: null, ownData: null });
+  assert.equal(bare.view.papers[0].cells, undefined);
+  assert.deepEqual(plain(bare.view.papers.map((p) => p.title)), ["B", "A"]);
 });

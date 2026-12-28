@@ -26,8 +26,12 @@
  * file is migrated in memory when it is loaded (migrate below); it is only written as
  * schema 2 at the next save, after tables-store.js has kept a one-time copy of it.
  *
- * Uses TabellifyTagMonitor, TabellifyTableLayout and TabellifySelection (pure models loaded
- * before this file in workspace.xhtml).
+ * ADR-0030: schema 3. The snapshot also keeps the highlight text a cell showed (`rows[].cells`)
+ * and the user's own columns (`ownColumns`, `rows[].own`), and the definition what the cells
+ * show (`cellContent`). Files of schema 1 and 2 are migrated in memory in the same way.
+ *
+ * Uses TabellifyTagMonitor, TabellifyTableLayout, TabellifySelection, TabellifyCustomColumns
+ * and TabellifyCellContent (pure models loaded in workspace.xhtml).
  *
  * Why src/content/ and not src/modules/: only src/content/ has a chrome:// URL the
  * workspace document can load a script from (see the top of workspace.js).
@@ -41,10 +45,10 @@
  */
 var TabellifySavedTables = {
   /**
-   * Version of the tables.json format this code writes (ADR-0018 §1; ADR-0027 §2). It still
-   * READS version 1 (0.2.0) and migrates it in memory.
+   * Version of the tables.json format this code writes (ADR-0018 §1; ADR-0027 §2; ADR-0030).
+   * It still READS versions 1 (0.2.0) and 2 (0.3.0) and migrates them in memory.
    */
-  SCHEMA_VERSION: 2,
+  SCHEMA_VERSION: 3,
 
   /** Size limits (ADR-0018 §4). Lengths are counted in UTF-16 units, as `maxlength` does. */
   LIMITS: { tables: 100, rows: 5000, columns: 500, name: 200, description: 2000, title: 2000, fileChars: 20000000 },
@@ -54,6 +58,12 @@ var TabellifySavedTables = {
    * `parts` texts, each at most `chars` UTF-16 units (cut with "…" when saved).
    */
   PLACE_LIMITS: { parts: 50, chars: 500 },
+
+  /**
+   * ADR-0030: a cell of a snapshot keeps at most `passages` highlights, each text and comment
+   * at most `chars` UTF-16 units, each page label at most `page` (cut with "…" when saved).
+   */
+  CELL_LIMITS: { passages: 20, chars: 2000, page: 100 },
 
   /** View id of a run of ungrouped tags (same value as TabellifyTableLayout.UNGROUPED_ID). */
   UNGROUPED_ID: "ungrouped",
@@ -189,7 +199,7 @@ var TabellifySavedTables = {
    * What is wrong with one saved table, or "" when it is valid.
    * @param {unknown} t
    * @param {number} nextId
-   * @param {number} [version]  The file's schemaVersion (1 or 2; default: the current one)
+   * @param {number} [version]  The file's schemaVersion (1, 2 or 3; default: the current one)
    * @returns {string}
    */
   tableProblem(t, nextId, version = this.SCHEMA_VERSION) {
@@ -220,7 +230,9 @@ var TabellifySavedTables = {
   definitionProblem(d, version = this.SCHEMA_VERSION) {
     if (!this.isObject(d)) return "is not an object";
     const scopeKey = version === 1 ? "collectionKey" : "selection";
-    if (!this.onlyKeys(d, [scopeKey, "codebookId", "columnLayout", "sort", "manualOrder", "countItemTags"])) return "unknown key";
+    const keys = [scopeKey, "codebookId", "columnLayout", "sort", "manualOrder", "countItemTags", ...(version >= 3 ? ["cellContent"] : [])];
+    if (!this.onlyKeys(d, keys)) return "unknown key";
+    if (version >= 3 && !TabellifyCellContent.MODES.includes(d.cellContent)) return "cellContent is unknown";
     if (version === 1) {
       if (typeof d.collectionKey !== "string" || !this.COLLECTION_KEY_PATTERN.test(d.collectionKey)) return "collectionKey is not <library>/<key>";
     } else {
@@ -247,12 +259,14 @@ var TabellifySavedTables = {
   /**
    * What is wrong with a snapshot, or "". Version 2 adds `subcollectionColumn` (required
    * boolean) and `subcollections` on every row (required array of texts; empty when the
-   * column was not shown; PLACE_LIMITS).
+   * column was not shown; PLACE_LIMITS). Version 3 adds `ownColumns` and `own` on every row
+   * (required), and `cells` on a row whose cells showed text (optional; CELL_LIMITS).
    */
   snapshotProblem(s, version = this.SCHEMA_VERSION) {
     if (!this.isObject(s)) return "is not an object";
     const v2 = version !== 1;
-    const snapshotKeys = ["takenAt", "collectionName", "blocks", "rows", ...(v2 ? ["subcollectionColumn"] : [])];
+    const v3 = version >= 3;
+    const snapshotKeys = ["takenAt", "collectionName", "blocks", "rows", ...(v2 ? ["subcollectionColumn"] : []), ...(v3 ? ["ownColumns"] : [])];
     if (!this.onlyKeys(s, snapshotKeys)) return "unknown key";
     if (!this.isDate(s.takenAt)) return "takenAt is not a date";
     if (typeof s.collectionName !== "string") return "collectionName is not a text";
@@ -275,11 +289,20 @@ var TabellifySavedTables = {
       if (tags.size > this.LIMITS.columns) return `more than ${this.LIMITS.columns} columns`;
     }
     const columns = tags.size;
+    if (v3) {
+      const own = s.ownColumns;
+      if (!Array.isArray(own) || own.length > TabellifyCustomColumns.LIMITS.columns) return "ownColumns is not an array within the limit";
+      for (const c of own) {
+        if (!this.isObject(c) || !this.onlyKeys(c, ["name", "type"])) return "ownColumns has an entry that is not an object";
+        if (typeof c.name !== "string" || c.name === "" || c.name.length > TabellifyCustomColumns.LIMITS.name) return "ownColumns has a wrong name";
+        if (!TabellifyCustomColumns.TYPES.includes(c.type)) return "ownColumns has an unknown type";
+      }
+    }
     if (!Array.isArray(s.rows)) return "rows is not an array";
     if (s.rows.length > this.LIMITS.rows) return `more than ${this.LIMITS.rows} rows`;
     for (let i = 0; i < s.rows.length; i++) {
       const r = s.rows[i];
-      const rowKeys = ["itemKey", "title", "untitled", "present", ...(v2 ? ["subcollections"] : [])];
+      const rowKeys = ["itemKey", "title", "untitled", "present", ...(v2 ? ["subcollections"] : []), ...(v3 ? ["own", "cells"] : [])];
       if (!this.isObject(r) || !this.onlyKeys(r, rowKeys)) return `rows[${i}] is not an object`;
       if (typeof r.itemKey !== "string" || r.itemKey === "" || r.itemKey.length > this.ITEM_KEY_MAX) return `rows[${i}].itemKey is not a key`;
       if (typeof r.title !== "string" || r.title.length > this.LIMITS.title) return `rows[${i}].title is not a text of at most ${this.LIMITS.title} characters`;
@@ -299,6 +322,31 @@ var TabellifySavedTables = {
         }
         if (!s.subcollectionColumn && places.length > 0) return `rows[${i}].subcollections is not empty while the column is off`;
       }
+      if (v3) {
+        const max = TabellifyCustomColumns.LIMITS.value;
+        if (!Array.isArray(r.own) || r.own.length !== s.ownColumns.length) return `rows[${i}].own does not match ownColumns`;
+        if (!r.own.every((v) => typeof v === "string" && v.length <= max)) return `rows[${i}].own is not a list of texts of at most ${max} characters`;
+        const cells = this.cellsProblem(r);
+        if (cells) return `rows[${i}].cells ${cells}`;
+      }
+    }
+    return "";
+  },
+
+  /** What is wrong with a row's `cells` (ADR-0030), or "" (also when the row has none). */
+  cellsProblem(row) {
+    if (!Object.hasOwn(row, "cells")) return "";
+    if (!this.isObject(row.cells)) return "is not an object";
+    const { passages, chars, page } = this.CELL_LIMITS;
+    const text = (v, max) => typeof v === "string" && v.length <= max;
+    for (const [key, list] of Object.entries(row.cells)) {
+      // The key is a column's index, and that column has a ✓.
+      if (String(Number(key)) !== key || !row.present.includes(Number(key))) return "has a key that is no used column";
+      if (!Array.isArray(list) || list.length === 0 || list.length > passages) return `has a cell without 1-${passages} passages`;
+      for (const p of list) {
+        if (!this.isObject(p) || !this.onlyKeys(p, ["text", "comment", "page"])) return "has a passage that is not an object";
+        if (!text(p.text, chars) || !text(p.comment, chars) || !text(p.page, page)) return "has a passage with a wrong text";
+      }
     }
     return "";
   },
@@ -309,12 +357,12 @@ var TabellifySavedTables = {
    * Migration 1 → 2 (ADR-0027 §2), in memory only: `collectionKey` becomes the selection
    * `{ include: [collectionKey], exclude: [] }` (exactly the same scope), the snapshot gets
    * `subcollectionColumn: false` and every row `subcollections: []`. A saved table looks
-   * exactly as before.
+   * exactly as before. Migration 2 → 3 (ADR-0030): `cellContent: "presence"`, no own columns.
    * @param {any} data
    * @returns {{ schemaVersion: number, revision: number, nextId: number, tables: object[] }}
    */
   migrate(data) {
-    if (data.schemaVersion !== 1 && data.schemaVersion !== this.SCHEMA_VERSION) {
+    if (![1, 2, this.SCHEMA_VERSION].includes(data.schemaVersion)) {
       throw new Error(`no migration from schemaVersion ${data.schemaVersion}`);
     }
     return {
@@ -353,6 +401,7 @@ var TabellifySavedTables = {
       sort: { key: d.sort.key, direction: d.sort.direction },
       manualOrder: Array.isArray(d.manualOrder) ? [...d.manualOrder] : null,
       countItemTags: d.countItemTags,
+      cellContent: TabellifyCellContent.mode(d.cellContent),
     };
   },
 
@@ -362,6 +411,7 @@ var TabellifySavedTables = {
       takenAt: s.takenAt,
       collectionName: s.collectionName,
       subcollectionColumn: s.subcollectionColumn === true,
+      ownColumns: (s.ownColumns ?? []).map((c) => ({ name: c.name, type: c.type })),
       blocks: s.blocks.map((b) => ({ group: b.group, tags: [...b.tags] })),
       rows: s.rows.map((r) => ({
         itemKey: r.itemKey,
@@ -369,8 +419,15 @@ var TabellifySavedTables = {
         untitled: r.untitled,
         present: [...r.present],
         subcollections: Array.isArray(r.subcollections) ? [...r.subcollections] : [],
+        own: Array.isArray(r.own) ? [...r.own] : [],
+        ...(r.cells ? { cells: this.copyCells(r.cells) } : {}),
       })),
     };
+  },
+
+  copyCells(cells) {
+    return Object.fromEntries(Object.entries(cells)
+      .map(([key, list]) => [key, list.map((p) => ({ text: p.text, comment: p.comment, page: p.page }))]));
   },
 
   // ---------------------------------------------------------------------------------------
@@ -386,9 +443,9 @@ var TabellifySavedTables = {
    * @param {{ selection?: { include: string[], exclude: string[] }, collectionKey?: string,
    *   codebookId: string, columnLayout: { topOrder?: unknown, tagOrder?: unknown } | null,
    *   sort: { key: string, direction: string }, manualOrder: string[] | null,
-   *   countItemTags: boolean }} input
+   *   countItemTags: boolean, cellContent?: string }} input
    */
-  buildDefinition({ selection, collectionKey, codebookId, columnLayout, sort, manualOrder, countItemTags }) {
+  buildDefinition({ selection, collectionKey, codebookId, columnLayout, sort, manualOrder, countItemTags, cellContent }) {
     const key = typeof sort?.key === "string" && sort.key !== "" ? sort.key : TabellifyTagMonitor.DEFAULT_SORT.key;
     const rules = selection ?? TabellifySelection.single(String(collectionKey ?? ""));
     const list = (l) => TabellifySelection.codeUnitSort(Array.isArray(l) ? l.map((k) => String(k)) : []);
@@ -404,6 +461,7 @@ var TabellifySavedTables = {
         ? TabellifyTableLayout.cleanKeys(manualOrder)
         : null,
       countItemTags: countItemTags === true,
+      cellContent: TabellifyCellContent.mode(cellContent),
     };
   },
 
@@ -418,13 +476,16 @@ var TabellifySavedTables = {
    * `subcollections` = its cell's texts as shown (at most PLACE_LIMITS, cut with "…"),
    * empty when the column was off. `collectionName` (the selection's names) is cut to
    * LIMITS.title.
+   * ADR-0030: `ownColumns` (name and type) and each row's `own` values; and `cells`, the
+   * passages of the cells that showed text, by column index. `shortened` counts the cells that
+   * did not fit CELL_LIMITS.
    * @param {{ groups?: Array<{ id: string, name?: string, tags?: string[], ungrouped?: boolean }>,
    *   papers?: Array<{ title?: string, untitled?: boolean, groups?: Array<{ present?: string[] }>,
    *     subcollections?: string[] }>,
    *   counting?: boolean, subcollectionColumn?: boolean }} view  The workspace's
    *   tableGroups / tableRows / tableCounting / Subcollection column
    * @param {{ keyOf: (paper: object) => string, collectionName: string, takenAt: string }} options
-   * @returns {{ ok: true, snapshot: object } | { ok: false, error: string, limit: "rows" | "columns" }}
+   * @returns {{ ok: true, snapshot: object, shortened: number } | { ok: false, error: string, limit: "rows" | "columns" }}
    */
   buildSnapshot(view, { keyOf, collectionName, takenAt }) {
     const blocks = [];
@@ -450,6 +511,20 @@ var TabellifySavedTables = {
     const places = (paper) => (placesShown && Array.isArray(paper.subcollections) ? paper.subcollections : [])
       .slice(0, this.PLACE_LIMITS.parts)
       .map((p) => this.cut(p, this.PLACE_LIMITS.chars));
+    const ownColumns = (view?.ownColumns ?? []).map((c) => ({ name: c.name, type: c.type }));
+    let shortened = 0;
+    const { passages: maxPassages, chars, page } = this.CELL_LIMITS;
+    const cellsOf = (paper, present) => {
+      const cells = {};
+      for (const i of present) {
+        const all = paper.cells?.get(columns[i]) ?? [];
+        if (all.length === 0) continue;
+        cells[i] = all.slice(0, maxPassages)
+          .map((p) => ({ text: this.cut(p.text, chars), comment: this.cut(p.comment, chars), page: this.cut(p.page, page) }));
+        if (all.length > maxPassages || all.some((p) => p.text.length > chars || p.comment.length > chars)) shortened += 1;
+      }
+      return Object.keys(cells).length > 0 ? { cells } : {};
+    };
     const rows = papers.map((paper) => {
       const present = new Set();
       for (const g of paper.groups ?? []) {
@@ -462,6 +537,8 @@ var TabellifySavedTables = {
         untitled,
         present: [...present].sort((a, b) => a - b),
         subcollections: places(paper),
+        own: ownColumns.map((_, i) => String(paper.own?.[i] ?? "")),
+        ...cellsOf(paper, present),
       };
     });
     return {
@@ -470,9 +547,11 @@ var TabellifySavedTables = {
         takenAt: String(takenAt ?? ""),
         collectionName: this.cut(collectionName, this.LIMITS.title),
         subcollectionColumn: placesShown,
+        ownColumns,
         blocks,
         rows,
       },
+      shortened,
     };
   },
 
@@ -486,7 +565,9 @@ var TabellifySavedTables = {
    * - counting = at least one column (as F005: without tag columns k/M shows "–").
    * - Feature 011: `subcollectionColumn` and each paper's `subcollections` as saved.
    * @param {object} snapshot
-   * @returns {{ groups: object[], papers: object[], counting: boolean, subcollectionColumn: boolean }}
+   * - ADR-0030: `ownColumns`, each paper's `own`, and `cells` (column name → passages) as saved.
+   * @returns {{ groups: object[], papers: object[], counting: boolean, subcollectionColumn: boolean,
+   *   ownColumns: object[] }}
    */
   snapshotView(snapshot) {
     let run = 0;
@@ -507,9 +588,14 @@ var TabellifySavedTables = {
         total,
         groups: groups.map((g) => ({ id: g.id, name: g.name, present: g.tags.filter((t) => present.has(t)) })),
         subcollections: Array.isArray(r.subcollections) ? [...r.subcollections] : [],
+        own: [...(r.own ?? [])],
+        ...(r.cells ? { cells: new Map(Object.entries(this.copyCells(r.cells)).map(([n, list]) => [columns[n], list])) } : {}),
       };
     });
-    return { groups, papers, counting: total > 0, subcollectionColumn: snapshot?.subcollectionColumn === true };
+    return {
+      groups, papers, counting: total > 0, subcollectionColumn: snapshot?.subcollectionColumn === true,
+      ownColumns: (snapshot?.ownColumns ?? []).map((c) => ({ ...c })),
+    };
   },
 
   // ---------------------------------------------------------------------------------------
@@ -522,15 +608,18 @@ var TabellifySavedTables = {
    *   default order; without a manual order, the default order;
    * - a tag column's key whose tag is not among the papers' codebook tags (it left the
    *   codebook): the default sort (TabellifyTagMonitor.DEFAULT_SORT);
+   * - an own column's key ("own:u2", F009): TabellifyCustomColumns.sortPapers, or the default
+   *   sort when that column is gone;
    * - otherwise TabellifyTagMonitor.sortPapers with the key and direction.
    * @template P
    * @param {P[]} papers  TabellifyTagMonitor.summarize papers
    * @param {{ key: string, direction: string } | null} sort
    * @param {string[] | null} manualOrder
    * @param {(paper: P) => string | undefined} keyOf
+   * @param {object[]} [ownColumns]  F009: the own columns, in the order of each paper's `own`
    * @returns {P[]}
    */
-  orderPapers(papers, sort, manualOrder, keyOf) {
+  orderPapers(papers, sort, manualOrder, keyOf, ownColumns = []) {
     const { key: defaultKey, direction: defaultDirection } = TabellifyTagMonitor.DEFAULT_SORT;
     const key = sort?.key ?? defaultKey;
     const direction = sort?.direction ?? defaultDirection;
@@ -538,6 +627,13 @@ var TabellifySavedTables = {
       const fallback = TabellifyTagMonitor.sortPapers(papers, defaultKey, defaultDirection);
       if (!Array.isArray(manualOrder)) return fallback;
       return TabellifyTableLayout.applyManualOrder(papers, manualOrder, fallback, keyOf);
+    }
+    const ownId = TabellifyCustomColumns.sortKeyColumn(key);
+    if (ownId !== null) {
+      const index = ownColumns.findIndex((c) => c.id === ownId);
+      return index < 0
+        ? TabellifyTagMonitor.sortPapers(papers, defaultKey, defaultDirection)
+        : TabellifyCustomColumns.sortPapers(papers, ownColumns[index], index, direction);
     }
     const tag = TabellifyTagMonitor.sortKeyTag(key);
     if (tag !== null) {
@@ -560,11 +656,12 @@ var TabellifySavedTables = {
    * places (TabellifySelection.placeLabels).
    * @param {{ codebook: object | null, monitorData: { collections: object[], rootId?: number,
    *   scopeIds?: number[], papers: object[], keys: Map<number, string> }, definition: object,
-   *   snapshot?: object }} input
+   *   snapshot?: object, ownData?: object | null }} input  `ownData`: today's own columns and
+   *   values (F009). Like the codebook, today's columns decide what a live table shows.
    * @returns {{ view: { groups: object[], papers: object[], counting: boolean,
    *   subcollectionColumn: boolean }, missing: string[] }}
    */
-  liveView({ codebook, monitorData, definition, snapshot }) {
+  liveView({ codebook, monitorData, definition, snapshot, ownData = null }) {
     const scope = Array.isArray(monitorData.scopeIds)
       ? monitorData.scopeIds
       : TabellifyTagMonitor.descendantIds(monitorData.collections, monitorData.rootId);
@@ -573,17 +670,21 @@ var TabellifySavedTables = {
     });
     const subcollectionColumn = scope.length > 1;
     const labels = subcollectionColumn ? TabellifySelection.labelMap(monitorData.collections, scope) : null;
-    const withPlaces = result.papers.map((p) => ({
+    const keys = monitorData.keys;
+    const ownColumns = ownData?.columns ?? [];
+    let withPlaces = result.papers.map((p) => ({
       ...p,
       subcollections: labels ? TabellifySelection.placeLabels(monitorData.collections, scope, p.collectionIds, labels) : [],
     }));
+    // ADR-0030: the text of the cells as the definition says, and the own columns.
+    withPlaces = TabellifyCellContent.addCells(withPlaces, monitorData.papers, definition.cellContent);
+    withPlaces = TabellifyCustomColumns.addValues(withPlaces, ownData, (p) => `${monitorData.libraryID}/${keys?.get(p.id)}`);
     const counting = Boolean(codebook) && result.total > 0;
     const groups = counting
       ? TabellifyTableLayout.orderedGroups(TabellifyTagMonitor.codebookGroups(codebook), definition.columnLayout)
       : [];
-    const keys = monitorData.keys;
-    const papers = this.orderPapers(withPlaces, definition.sort, definition.manualOrder, (p) => keys?.get(p.id));
-    return { view: { groups, papers, counting, subcollectionColumn }, missing: this.missingColumns(snapshot, groups) };
+    const papers = this.orderPapers(withPlaces, definition.sort, definition.manualOrder, (p) => keys?.get(p.id), ownColumns);
+    return { view: { groups, papers, counting, subcollectionColumn, ownColumns }, missing: this.missingColumns(snapshot, groups) };
   },
 
   /**
@@ -719,7 +820,7 @@ var TabellifySavedTables = {
         selectionKey: key,
         collectionName: t.snapshot.collectionName,
         papers: t.snapshot.rows.length,
-        columns: this.snapshotColumns(t.snapshot).length,
+        columns: this.snapshotColumns(t.snapshot).length + t.snapshot.ownColumns.length,
         updatedAt: t.updatedAt,
       }))
       .sort((a, b) => (time(b.updatedAt) - time(a.updatedAt))

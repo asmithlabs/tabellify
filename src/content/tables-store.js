@@ -17,6 +17,8 @@
  *                    kept as it was read, before the first save writes schema 2. Written
  *                    with `mode: "create"`, so it is never overwritten. Going back to
  *                    0.2.0: copy tables.v1.json over tables.json.
+ *   tables.v2.json   the same for the schema 2 file 0.3.0 wrote (ADR-0030), before the first
+ *                    save writes schema 3.
  * Nothing is created until the first save (loading a missing file creates nothing), and a
  * file that cannot be read, fails the strict check, or was made by a newer Tabellify is
  * NEVER overwritten (ADR-0018 §3). Deleting a table is a normal save of the list without
@@ -43,6 +45,9 @@ var TabellifyTablesStore = {
 
   /** Feature 011: the one-time copy of a schema 1 file (ADR-0027 §2). */
   V1_COPY_NAME: "tables.v1.json",
+
+  /** ADR-0030: the one-time copy of a schema 2 file. */
+  V2_COPY_NAME: "tables.v2.json",
 
   /**
    * SEC-014: the largest tables.json Tabellify reads, in bytes. A save is refused above
@@ -131,10 +136,11 @@ var TabellifyTablesStore = {
    * schema 1 file (written by 0.2.0), exactly the data read from it is first written to
    * tables.v1.json with `{ mode: "create" }` (refuses to overwrite). A failed copy (for
    * example, it already exists) does not block the save: tables.json.bak keeps the schema 1
-   * data too. The result reports the attempt (same pattern as codebook-store.js).
-   * - `{ status: "saved", data, path, v1Copy? }`: `data` is what was written (new revision).
-   *   `v1Copy` is present only when a copy was attempted: `{ path, ok: true }` or
-   *   `{ path, ok: false, error }`.
+   * data too. The result reports the attempt (same pattern as codebook-store.js). A schema 2
+   * file (written by 0.3.0) is kept in the same way as tables.v2.json (ADR-0030).
+   * - `{ status: "saved", data, path, oldCopy? }`: `data` is what was written (new revision).
+   *   `oldCopy` is present only when a copy was attempted: `{ name, path, ok: true }` or
+   *   `{ name, path, ok: false, error }`.
    * - `{ status: "conflict", path, reason }`: nothing written; the caller should reload.
    *   Also used when the file on disk has become unreadable or invalid, or was made by a
    *   newer Tabellify, so such a file is never overwritten.
@@ -151,13 +157,13 @@ var TabellifyTablesStore = {
 
     // 1. Has someone else saved since we loaded? A missing file counts as revision 0.
     let diskRevision;
-    let onDiskV1 = null;
+    let onDiskOld = null;
     try {
       const onDisk = await this.readJSONCapped(fs, path);
       const check = TabellifySavedTables.validate(onDisk);
       if (!check.ok) return { status: "conflict", path, reason: `file on disk is not valid: ${check.reason}` };
       diskRevision = onDisk.revision;
-      if (onDisk.schemaVersion === 1) onDiskV1 = onDisk;
+      if (onDisk.schemaVersion < TabellifySavedTables.SCHEMA_VERSION) onDiskOld = onDisk;
     } catch (e) {
       if (e?.name !== "NotFoundError") {
         return { status: "conflict", path, reason: `could not re-read: ${e?.name ?? "error"}` };
@@ -188,16 +194,17 @@ var TabellifyTablesStore = {
       return { status: "error", path, error: e };
     }
 
-    // 4. Schema 1 on disk: keep one copy forever (never overwritten: mode "create"). A
+    // 4. An older schema on disk: keep one copy forever (never overwritten: mode "create"). A
     //    failure here must not block the save, so it has its own try/catch.
-    let v1Copy;
-    if (onDiskV1) {
-      const copyPath = fs.join(dir, this.V1_COPY_NAME);
+    let oldCopy;
+    if (onDiskOld) {
+      const name = onDiskOld.schemaVersion === 1 ? this.V1_COPY_NAME : this.V2_COPY_NAME;
+      const copyPath = fs.join(dir, name);
       try {
-        await fs.writeJSON(copyPath, onDiskV1, { mode: "create" });
-        v1Copy = { path: copyPath, ok: true };
+        await fs.writeJSON(copyPath, onDiskOld, { mode: "create" });
+        oldCopy = { name, path: copyPath, ok: true };
       } catch (e) {
-        v1Copy = { path: copyPath, ok: false, error: e };
+        oldCopy = { name, path: copyPath, ok: false, error: e };
       }
     }
 
@@ -206,9 +213,9 @@ var TabellifyTablesStore = {
     try {
       await fs.writeJSON(path, clean, { tmpPath: path + ".tmp", backupFile: path + ".bak" });
     } catch (e) {
-      return { status: "error", path, error: e, ...(v1Copy ? { v1Copy } : {}) };
+      return { status: "error", path, error: e, ...(oldCopy ? { oldCopy } : {}) };
     }
-    return { status: "saved", data: clean, path, ...(v1Copy ? { v1Copy } : {}) };
+    return { status: "saved", data: clean, path, ...(oldCopy ? { oldCopy } : {}) };
   },
 };
 

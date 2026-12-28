@@ -39,7 +39,7 @@ table; clicking a passage to open the PDF (F010 010b's "Show in PDF" needs the s
   annotation) keeps its ✓.
 - [x] AC6 `[auto]` CSV: `text (p. 12) [comment]`, one passage per line inside the cell, with the
   formula guard. A ✓ without text is `1`.
-- [x] AC7 `[auto]` Saved tables are unchanged: `tables.json` never holds highlight text, and
+- [x] AC7 `[auto]` (replaced by F007c, ADR-0030) Saved tables are unchanged: `tables.json` never holds highlight text, and
   **View table** says so before **Save table**.
 - [x] AC8 `[auto]` The library is only read; Debug Output never holds a highlight's text.
 - [x] AC9 `[auto]` The model is pure; the list has its Fluent strings; its listener is removed.

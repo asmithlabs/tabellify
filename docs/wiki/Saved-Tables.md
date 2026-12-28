@@ -45,10 +45,12 @@ A saved table holds:
 
 - its **Name** and **Description**;
 - its **settings**: the collection, or the collections you chose with **Choose several…**
-  (including any subcollection you left out), the column order, the paper order (sort or manual order)
-  and whether **Also count tags on the paper itself** was ticked;
+  (including any subcollection you left out), the column order, the paper order (sort or manual order),
+  your **Cells show** choice, and whether **Also count tags on the paper itself** was ticked;
 - a **snapshot**: the table exactly as it was when you saved it (titles, columns, ✓ cells,
-  k/M, and the Subcollection column if it was shown). Because of this, `tables.json` contains your paper titles; see
+  k/M, the Subcollection column if it was shown, the highlight text if the cells showed it, and
+  [your own columns](Table-Builder#your-own-columns)). Because of this, `tables.json` contains your paper
+  titles and can contain quotes from your papers; see
   [Data Safety and Privacy](Data-Safety-and-Privacy).
 
 ## The Saved tables list
@@ -83,7 +85,7 @@ A saved table always opens as its **snapshot**: exactly what you saved. In the *
 table** panel:
 
 - **Show live** rebuilds the table from your library **now**, with the saved settings and the
-  current codebook. A table saved from several collections is rebuilt from the same
+  current codebook, with your own columns as they are today. A table saved from several collections is rebuilt from the same
   collections, including subcollections added since under a ticked parent. While it builds you see "Building the live table…". Then the line under
   the heading reads "Live: built from your library now · *library* · *collection*".
 - **Show snapshot** goes back to the saved snapshot.
@@ -121,14 +123,15 @@ Tabellify tab; they are written only when you click **Save changes**.
 ## Limits
 
 Tabellify keeps at most **100** saved tables, each with at most **5,000** papers and **500**
-columns. You see a message if a save would go over a limit, for example "Tabellify keeps at
+columns. One cell keeps up to 20 highlights of 2,000 characters each; when a cell has more, the
+message after saving says how many cells were shortened. You see a message if a save would go over a limit, for example "Tabellify keeps at
 most 100 saved tables. Delete one first."
 
 ## Where saved tables are stored
 
 In `tables.json` in Tabellify's own folder, with the previous version as `tables.json.bak`.
-If you saved tables with Tabellify 0.2.x, the first save after updating also keeps a copy of
-the old file as `tables.v1.json`; see
+If you saved tables with an older Tabellify, the first save after updating also keeps a copy of
+the old file, as `tables.v1.json` (from 0.2.x) or `tables.v2.json` (from 0.3.0); see
 [Data Safety and Privacy](Data-Safety-and-Privacy#tabellifys-own-files).
 They are **not synced** by Zotero sync. See [Data Safety and Privacy](Data-Safety-and-Privacy).
 

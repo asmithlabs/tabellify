@@ -85,5 +85,5 @@ Reads nothing new. Writes `columns.json` only.
    *Recommended: (a).*
 3. **Position:** (a) always after the tag columns, (b) anywhere. *Recommended: (a)*; (b) needs a
    new `layout.json` version and can follow.
-4. **Saved tables:** until ADR-0030 is built, a saved table leaves these columns out and says so.
+4. **Saved tables:** (built as F007c) until ADR-0030 is built, a saved table leaves these columns out.
    *Recommended: build ADR-0030 right after this feature.*

@@ -28,6 +28,9 @@ var TabellifyCellContent = {
   /** The highlights' text and the comments on them (and on note annotations). */
   COMMENTS: "comments",
 
+  /** Every mode (a saved table's definition holds one of them, ADR-0030). */
+  MODES: ["presence", "highlights", "comments"],
+
   /** What the table shows until the user chooses (spec 006d, Q1). */
   DEFAULT_MODE: "presence",
 
@@ -94,6 +97,23 @@ var TabellifyCellContent = {
       }
     }
     return out;
+  },
+
+  /**
+   * The papers of a table with their `cells` (see cells()), or `papers` as they are for ✓ only.
+   * Shared by the page and a saved table's live view.
+   * @template {{ id: number }} P
+   * @param {P[]} papers
+   * @param {Array<{ id: number, highlights?: object[] }>} source  What was read from the
+   *   library. A paper in two collections has two entries with the same highlights: the first
+   *   one is enough.
+   * @param {string} mode
+   */
+  addCells(papers, source, mode) {
+    if (this.mode(mode) === this.PRESENCE) return papers;
+    const highlights = new Map();
+    for (const p of source) if (!highlights.has(p.id)) highlights.set(p.id, p.highlights);
+    return papers.map((p) => ({ ...p, cells: this.cells(highlights.get(p.id), mode) }));
   },
 
   /**

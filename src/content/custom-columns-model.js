@@ -98,7 +98,8 @@ var TabellifyCustomColumns = {
     if (value === "") return true;
     if (column.type === "number") return this.isNumber(value);
     if (column.type === "yesno") return value === "yes" || value === "no";
-    if (column.type === "choice") return (column.choices ?? []).includes(value);
+    // A saved table's snapshot keeps a column's name and type but not its choices.
+    if (column.type === "choice") return column.choices === undefined || column.choices.includes(value);
     return true;
   },
 
@@ -291,6 +292,19 @@ var TabellifyCustomColumns = {
     return (data?.columns ?? []).map((c) => this.value(data, paperKey, c.id));
   },
 
+  /**
+   * The papers of a table with their `own` values, or `papers` as they are without own columns.
+   * Shared by the page and a saved table's live view.
+   * @template {{ id: number }} P
+   * @param {P[]} papers
+   * @param {object | null} data
+   * @param {(paper: P) => string} paperKeyOf  "<libraryID>/<itemKey>"
+   */
+  addValues(papers, data, paperKeyOf) {
+    if ((data?.columns ?? []).length === 0) return papers;
+    return papers.map((p) => ({ ...p, own: this.valuesFor(data, paperKeyOf(p)) }));
+  },
+
   /** The sort key of a column, and back (null for any other key). */
   sortKey(id) {
     return this.SORT_PREFIX + id;
@@ -312,7 +326,7 @@ var TabellifyCustomColumns = {
   sortPapers(papers, column, index, direction) {
     const sign = direction === "desc" ? -1 : 1;
     const rank = (v) => (v === "" ? 2 : this.fits(column, v) ? 0 : 1);
-    const order = { yesno: (v) => (v === "yes" ? 0 : 1), choice: (v) => column.choices.indexOf(v), number: (v) => Number(v) }[column.type];
+    const order = { yesno: (v) => (v === "yes" ? 0 : 1), choice: (v) => (column.choices ?? []).indexOf(v), number: (v) => Number(v) }[column.type];
     const compare = (a, b) => (order ? order(a) - order(b) : TabellifyTagMonitor.compareText(a, b));
     return [...papers].sort((p, q) => {
       const a = p.own?.[index] ?? "";

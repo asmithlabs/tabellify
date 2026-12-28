@@ -82,7 +82,7 @@
  *   that carry the tag, or the text and their comments, each with its page. Which cells are
  *   filled, k/M and sorting never change. What each cell holds is pure logic in
  *   cell-content-model.js (TabellifyCellContent). "View table" and "Export CSV" show the same
- *   text; a saved table keeps only the ✓ marks (tables.json is unchanged). The choice is the
+ *   text; a saved table keeps that text too (ADR-0030). The choice is the
  *   pref extensions.tabellify.cellContent (a setting, not library data).
  *
  * THE LIBRARY IS READ-ONLY. Every Zotero call here only reads (see the "Read-only
@@ -1239,22 +1239,10 @@ var TabellifyWorkspace = {
         subcollections: TabellifySelection.placeLabels(data.collections, scope, p.collectionIds, labels),
       }));
     }
-    // F006d: the passages of each tag cell, only while the cells show text. A paper in two
-    // collections has two entries with the same highlights: the first one is enough.
-    if (this.cellContent !== TabellifyCellContent.PRESENCE) {
-      const highlights = new Map();
-      for (const p of data.papers) if (!highlights.has(p.id)) highlights.set(p.id, p.highlights);
-      result.papers = result.papers.map((p) => ({
-        ...p,
-        cells: TabellifyCellContent.cells(highlights.get(p.id), this.cellContent),
-      }));
-    }
+    // F006d: the passages of each tag cell, only while the cells show text.
+    result.papers = TabellifyCellContent.addCells(result.papers, data.papers, this.cellContent);
     // F009: the paper's values in the user's own columns, in column order.
-    if (this.ownColumns().length > 0) {
-      result.papers = result.papers.map((p) => ({
-        ...p, own: TabellifyCustomColumns.valuesFor(this.ownData, this.ownPaperKey(p.id)),
-      }));
-    }
+    result.papers = TabellifyCustomColumns.addValues(result.papers, this.ownData, (p) => this.ownPaperKey(p.id));
     // Counts make sense only with a loaded codebook that has tags.
     const counting = Boolean(this.codebook) && result.total > 0;
     if (this.codebook && result.total === 0) setMessage("tabellify-monitor-codebook-empty");
@@ -1823,17 +1811,12 @@ var TabellifyWorkspace = {
     // F007b: the ordering rules live in the saved-tables model (orderPapers), so the page
     // and a saved table's live view always sort the same way.
     const keys = this.monitorData?.keys;
-    // F009: sorted by one of the user's own columns.
-    const ownId = TabellifyCustomColumns.sortKeyColumn(this.sortKey);
-    const ownIndex = ownId === null ? -1 : this.ownColumns().findIndex((c) => c.id === ownId);
-    if (ownIndex >= 0) {
-      return TabellifyCustomColumns.sortPapers(papers, this.ownColumns()[ownIndex], ownIndex, this.sortDirection);
-    }
     return TabellifySavedTables.orderPapers(
       papers,
       { key: this.sortKey, direction: this.sortDirection },
       this.currentManualOrder(),
       (p) => keys?.get(p.id),
+      this.ownColumns(),
     );
   },
 
@@ -4606,8 +4589,6 @@ var TabellifyWorkspace = {
     this.el("tabellify-view-heading").textContent = this.text(saved ? "tabellify-view-heading-saved" : "tabellify-view-heading");
     this.el("tabellify-view-note").hidden = saved;
     // F006d: say before "Save table" that the text is not kept.
-    this.el("tabellify-view-own-note").hidden = saved || this.ownColumns().length === 0; // F009
-    this.el("tabellify-view-cells-note").hidden = saved || this.cellContent === TabellifyCellContent.PRESENCE;
     this.el("tabellify-view-save").textContent = this.text(saved ? "tabellify-view-save-changes" : "tabellify-view-save");
     this.renderViewMeta();
     this.updateViewControls();
@@ -4777,6 +4758,7 @@ var TabellifyWorkspace = {
     if (!this.el("tabellify-view-dialog").open || this.viewTableId !== id) return null;
     const live = TabellifySavedTables.liveView({
       codebook: this.codebook, monitorData: data, definition: table.definition, snapshot: this.viewSnapshot,
+      ownData: this.ownData, // F009: today's own columns
     });
     const keys = data.keys;
     this.viewLive = {
@@ -5044,15 +5026,15 @@ var TabellifyWorkspace = {
       result = { status: "error", error: e };
     }
     this.savedBusy = false;
-    if (result.v1Copy) {
-      // ADR-0027 §2: the one-time copy of the schema 1 file (same pattern as the codebook
+    if (result.oldCopy) {
+      // ADR-0027 §2, ADR-0030: the one-time copy of the older file (same pattern as the codebook
       // save). A failure (e.g. the copy already exists) does not stop the save; the .bak
       // file holds the old data too. SEC-011: only the constant file name and error.name go
       // to Debug Output, never the path or the error's message.
-      if (result.v1Copy.ok) this.log(`saved tables: kept the schema 1 data once in ${TabellifyTablesStore.V1_COPY_NAME}`);
+      if (result.oldCopy.ok) this.log(`saved tables: kept the older data once in ${result.oldCopy.name}`);
       else {
-        this.log(`saved tables: could not write the one-time copy ${TabellifyTablesStore.V1_COPY_NAME} (${result.v1Copy.error?.name ?? "Error"}); continuing (${TabellifyTablesStore.FILE_NAME}.bak keeps the old data)`);
-        Zotero.logError(result.v1Copy.error ?? new Error("Tabellify: one-time copy not written"));
+        this.log(`saved tables: could not write the one-time copy ${result.oldCopy.name} (${result.oldCopy.error?.name ?? "Error"}); continuing (${TabellifyTablesStore.FILE_NAME}.bak keeps the old data)`);
+        Zotero.logError(result.oldCopy.error ?? new Error("Tabellify: one-time copy not written"));
       }
     }
     if (this.unloaded) {
@@ -5444,13 +5426,11 @@ var TabellifyWorkspace = {
       selection: this.currentSelection(),
       codebookId: this.codebook?.codebooks?.[0]?.id ?? "c1",
       columnLayout: this.columnLayout,
-      // F009: a saved table does not have the own columns yet, so it cannot sort by one.
-      sort: TabellifyCustomColumns.sortKeyColumn(this.sortKey) === null
-        ? { key: this.sortKey, direction: this.sortDirection }
-        : { ...TabellifyTagMonitor.DEFAULT_SORT },
+      sort: { key: this.sortKey, direction: this.sortDirection },
       // The order AS SHOWN, so papers added after the manual order was made keep their place.
       manualOrder: manual ? this.tableRows.map(keyOf) : null,
       countItemTags: this.countItemTags,
+      cellContent: this.cellContent, // ADR-0030
     });
     const built = TabellifySavedTables.buildSnapshot(this.pageView(), { keyOf, collectionName: this.exportBaseName(), takenAt: now });
     if (!built.ok) {
@@ -5477,9 +5457,25 @@ var TabellifyWorkspace = {
     if (this.el("tabellify-view-dialog").open && this.viewMode === "draft") {
       this.enterSavedMode(table);
       this.renderViewTable();
-      this.showExportStatus("tabellify-view-saved", null, false, "view");
+      this.showSaved("tabellify-view-saved", built.shortened);
     }
     return result;
+  },
+
+  /**
+   * ADR-0030: say that a table was saved and, when some cells held more text than a saved table
+   * keeps (TabellifySavedTables.CELL_LIMITS), how many were shortened.
+   * @param {string} id  Fluent ID of the "saved" message
+   * @param {number} shortened
+   */
+  async showSaved(id, shortened) {
+    this.showExportStatus(id, null, false, "view");
+    if (shortened === 0) return;
+    const tableId = this.viewTableId;
+    const note = await this.countText("tabellify-view-saved-shortened", shortened);
+    // Closed or switched to another table meanwhile: that line is no longer ours.
+    if (note === null || this.unloaded || this.viewTableId !== tableId) return;
+    this.showExportStatus(id, null, false, "view", `${this.text(id)} ${note}`);
   },
 
   /** "Save changes" (saved mode): only Name and Description change. */
@@ -5523,7 +5519,7 @@ var TabellifyWorkspace = {
     const now = new Date().toISOString();
     const built = this.liveSnapshot(now);
     if (!built) return null;
-    const edit = TabellifySavedTables.updateTable(this.savedTables, id, { ...fields, snapshot: built }, now);
+    const edit = TabellifySavedTables.updateTable(this.savedTables, id, { ...fields, snapshot: built.snapshot }, now);
     if (!edit.ok) {
       this.log(`saved tables: not saved (limit: ${this.limitName(edit.error)})`);
       this.showExportStatus(edit.error, null, true, "view");
@@ -5539,7 +5535,7 @@ var TabellifyWorkspace = {
     if (this.el("tabellify-view-dialog").open && this.viewTableId === id) {
       this.enterSavedMode(table);
       this.renderViewTable();
-      this.showExportStatus("tabellify-view-snapshot-updated", null, false, "view");
+      this.showSaved("tabellify-view-snapshot-updated", built.shortened);
     }
     return result;
   },
@@ -5558,7 +5554,7 @@ var TabellifyWorkspace = {
     const now = new Date().toISOString();
     const built = this.liveSnapshot(now);
     if (!built) return null;
-    const edit = TabellifySavedTables.addTable(this.savedTables, { ...fields, definition: source.definition, snapshot: built }, now);
+    const edit = TabellifySavedTables.addTable(this.savedTables, { ...fields, definition: source.definition, snapshot: built.snapshot }, now);
     if (!edit.ok) {
       this.log(`saved tables: not saved (limit: ${this.limitName(edit.error)})`);
       this.showExportStatus(edit.error, null, true, "view");
@@ -5574,19 +5570,19 @@ var TabellifyWorkspace = {
     if (this.el("tabellify-view-dialog").open && this.viewTableId === source.id) {
       this.enterSavedMode(table);
       this.renderViewTable();
-      this.showExportStatus("tabellify-view-saved-new", null, false, "view");
+      this.showSaved("tabellify-view-saved-new", built.shortened);
     }
     return result;
   },
 
   /**
-   * The snapshot of the live view shown now, or null (a limit; the message is shown).
+   * The snapshot of the live view shown now (`{ snapshot, shortened }`), or null (a limit; the message is shown).
    * @param {string} now  ISO time: the snapshot's takenAt
    */
   liveSnapshot(now) {
     const live = this.viewLive;
     const built = TabellifySavedTables.buildSnapshot(live.view, { keyOf: live.keyOf, collectionName: live.collectionName, takenAt: now });
-    if (built.ok) return built.snapshot;
+    if (built.ok) return built;
     this.log(`saved tables: not saved (limit: ${built.limit})`);
     this.showExportStatus(built.error, null, true, "view");
     return null;

@@ -2524,8 +2524,8 @@ test("007b AC19: entries newest first with name, collection, counts and date as 
   assert.equal(d("tabellify-saved-count").textContent, "2");
   assert.equal(d("tabellify-saved-count").hidden, false);
   assert.equal(d("tabellify-saved-message").hidden, true);
-  // F011: the model writes schema 2, so the fixture file is schema 2.
-  assert.ok(debug.includes("Tabellify: workspace: saved tables: loaded 2 table(s) (file schema 2)"), debug.join("\n"));
+  // ADR-0030: the model writes schema 3, so the fixture file is schema 3.
+  assert.ok(debug.includes("Tabellify: workspace: saved tables: loaded 2 table(s) (file schema 3)"), debug.join("\n"));
 });
 
 test("007b AC19: the filter and the three messages; the summary count follows the filter", async () => {
@@ -2559,8 +2559,8 @@ test("007b AC19: the filter and the three messages; the summary count follows th
 });
 
 test("007b AC19: a damaged or newer file shows its message and path; no entries; Save off; nothing written", async () => {
-  // F011: schema 2 is current now, so "newer" is schema 3.
-  for (const [fileText, message] of [["{ broken", "could not be read"], [JSON.stringify({ schemaVersion: 3, revision: 1 }), "newer version"]]) {
+  // ADR-0030: schema 3 is current now, so "newer" is schema 4.
+  for (const [fileText, message] of [["{ broken", "could not be read"], [JSON.stringify({ schemaVersion: 4, revision: 1 }), "newer version"]]) {
     const { W, d, fs, debug } = await savedSetup({ fileText });
     assert.equal(listItems(d).length, 0);
     assert.match(d("tabellify-saved-message-text").textContent, new RegExp(message));
@@ -2642,28 +2642,28 @@ test("007b AC19: Delete is off while a save runs; a conflict reloads and says so
 });
 
 test("SEC-024: saveTables logs the one-time tables.v1.json copy by file name and error.name only", async () => {
-  // Stub the store so the result carries a v1Copy outcome (the store itself is pinned in
+  // Stub the store so the result carries an oldCopy outcome (the store itself is pinned in
   // tests/unit/tables-store.test.mjs); this pins what the workspace does with it.
   const V1 = `${SAVED_DIR}/tables.v1.json`;
-  for (const v1Copy of [
-    { path: V1, ok: true },
-    { path: V1, ok: false, error: Object.assign(new Error(`${V1} exists`), { name: "NoModificationAllowedError" }) },
+  for (const oldCopy of [
+    { name: "tables.v1.json", path: V1, ok: true },
+    { name: "tables.v1.json", path: V1, ok: false, error: Object.assign(new Error(`${V1} exists`), { name: "NoModificationAllowedError" }) },
   ]) {
     const { W, d, debug, sandbox, Zotero } = await savedSetup({ entries: TWO_TABLES() });
     const errors = [];
     Zotero.logError = (e) => errors.push(e);
     const Store = vm.runInContext("TabellifyTablesStore", sandbox);
-    Store.saveData = async (fs, dir, data) => ({ status: "saved", data: { ...data, revision: 4 }, path: SAVED_FILE, v1Copy });
+    Store.saveData = async (fs, dir, data) => ({ status: "saved", data: { ...data, revision: 4 }, path: SAVED_FILE, oldCopy });
     W.onSavedClick(click(buttonOf(itemOf(d, "t1"), "delete")));
     await W.onSavedClick(click(buttonOf(itemOf(d, "t1"), "confirm-delete")));
     assert.equal(W.savedTables.revision, 4, "the save still counts");
-    if (v1Copy.ok) {
-      assert.ok(debug.includes("Tabellify: workspace: saved tables: kept the schema 1 data once in tables.v1.json"), debug.join("\n"));
+    if (oldCopy.ok) {
+      assert.ok(debug.includes("Tabellify: workspace: saved tables: kept the older data once in tables.v1.json"), debug.join("\n"));
       assert.equal(errors.length, 0);
     } else {
       assert.ok(debug.includes("Tabellify: workspace: saved tables: could not write the one-time copy tables.v1.json " +
         "(NoModificationAllowedError); continuing (tables.json.bak keeps the old data)"), debug.join("\n"));
-      assert.deepEqual(errors, [v1Copy.error]);
+      assert.deepEqual(errors, [oldCopy.error]);
     }
     for (const line of debug) assert.ok(!line.includes(SAVED_DIR) && !line.includes("exists"), `private text in: ${line}`);
   }
@@ -2710,7 +2710,7 @@ test("007b AC20: Save table saves the definition and the shown snapshot once, th
   assert.deepEqual(t.definition, {
     selection: { include: ["1/COLL0001"], exclude: [] }, codebookId: "c1",
     columnLayout: { topOrder: [{ group: "g3" }, { group: "g2" }], tagOrder: {} },
-    sort: { key: "tag:Mortality", direction: "desc" }, manualOrder: null, countItemTags: true,
+    sort: { key: "tag:Mortality", direction: "desc" }, manualOrder: null, countItemTags: true, cellContent: "presence",
   });
   assert.equal(t.snapshot.collectionName, "F005 test");
   assert.deepEqual(t.snapshot.blocks, [{ group: "Outcome", tags: ["Mortality"] }, { group: "Exposure", tags: ["Heat index", "Temperature"] }]);
@@ -3536,7 +3536,7 @@ test("F011 AC20/AC21 (as data): Save table stores the selection and the column; 
   await W.onViewClick(click(d("tabellify-view-save")));
   const file = JSON.parse(fs.files.get(SAVED_FILE));
   const t = file.tables.find((x) => x.name === "Two diseases");
-  assert.equal(file.schemaVersion, 2);
+  assert.equal(file.schemaVersion, 3);
   assert.deepEqual(t.definition.selection, { include: [ASTH, COPD], exclude: [] });
   assert.equal(t.definition.sort.key, "subcollection");
   assert.equal(t.snapshot.collectionName, "Asthma, COPD");
@@ -3917,7 +3917,7 @@ test("006d AC5: a paper filed in two collections shows each highlight once", () 
   assert.equal(cellOf(paperRow(document, "Paper 2"), "Temperature").children.length, 2);
 });
 
-test("006d AC6/AC7: View table and Export CSV carry the text; the modal says a saved table will not", async () => {
+test("006d AC6/AC7: View table and Export CSV carry the text", async () => {
   const io = fakeExportIo();
   const { W, document } = textSetup("highlights");
   W.exportIo = io;
@@ -3926,24 +3926,62 @@ test("006d AC6/AC7: View table and Export CSV carry the text; the modal says a s
   await W.onExportClick();
   assert.ok(io.writes[0].text.includes('"Daily maximum\nNight minimum (p. 3)"'));
   assert.ok(io.writes[0].text.includes("Deaths rose <b>12%</b> (p. 7)"));
-  const note = document.getElementById("tabellify-view-cells-note");
-  W.applyViewMode();
-  assert.equal(note.hidden, false);
-  W.viewMode = "saved";
-  W.applyViewMode();
-  assert.equal(note.hidden, true, "a saved table shows its own ✓ snapshot");
-  W.viewMode = "draft";
-  W.cellContent = "presence";
-  W.applyViewMode();
-  assert.equal(note.hidden, true);
 });
 
-test("006d AC7: a snapshot taken while text is shown has the same shape as before (no highlight text)", () => {
-  const { W, sandbox } = textSetup("comments");
-  const built = sandbox.TabellifySavedTables.buildSnapshot(W.pageView(), { keyOf: () => "ITEM0101", collectionName: "C", takenAt: "2026-12-26T00:00:00.000Z" });
-  assert.equal(built.ok, true);
-  assert.deepEqual(Object.keys(built.snapshot.rows[0]).sort(), ["itemKey", "present", "subcollections", "title", "untitled"]);
-  assert.ok(!JSON.stringify(built.snapshot).includes("Deaths rose"));
+test("ADR-0030: Save table keeps the text and the own columns; the saved table, its CSV and Show live show them", async () => {
+  const env = await savedSetup();
+  const { W, d, fs, sandbox } = env;
+  Object.assign(W.strings, EXPORT_TEXTS, OWN_TEXTS);
+  W.ownState = "ok";
+  W.ownData = { schemaVersion: 1, revision: 1, nextId: 2, columns: [{ id: "u1", name: "Size", type: "number" }], values: { "1/ITEM0101": { u1: "500" } } };
+  W.cellContent = sandbox.TabellifyCellContent.HIGHLIGHTS;
+  W.sortKey = "own:u1";
+  const texts = () => {
+    const data = monitorData();
+    for (const p of data.papers) p.highlights = p.annotationTags.map(({ tag }) => ({ text: `About ${tag}`, comment: "", page: "3", tags: [{ tag }] }));
+    return data;
+  };
+  W.monitorData = texts();
+  W.renderMonitor();
+  W.onViewTableClick();
+  await W.onViewClick(click(d("tabellify-view-save")));
+  const [t] = JSON.parse(fs.files.get(SAVED_FILE)).tables;
+  assert.equal(t.definition.cellContent, "highlights");
+  assert.equal(t.definition.sort.key, "own:u1");
+  assert.deepEqual(t.snapshot.ownColumns, [{ name: "Size", type: "number" }]);
+  const row = t.snapshot.rows[0];
+  assert.deepEqual([row.title, row.own, row.cells], ["Paper 1", ["500"], { 2: [{ text: "About Mortality", comment: "", page: "3" }] }]);
+  // The modal now shows the snapshot, also after the page changed.
+  W.cellContent = sandbox.TabellifyCellContent.PRESENCE;
+  W.ownData = { ...W.ownData, columns: [], values: {} };
+  W.renderViewTable();
+  const shown = () => d("tabellify-view-body").children.map((tr) => tr.textContent).join("\n");
+  assert.ok(shown().includes("About Mortality"));
+  assert.ok(shown().includes("500"));
+  W.exportIo = fakeExportIo();
+  await W.exportSaved("t1");
+  assert.ok(W.exportIo.writes[0].text.includes("About Mortality"));
+  assert.ok(W.exportIo.writes[0].text.includes(",500,"));
+  // Show live: the text as the table was saved, and today's own columns (none).
+  W.gatherMonitorData = async () => ({ ...texts(), libraryID: 1 });
+  W.collectionNames = new Map([["1/COLL0001", "F005 test"]]);
+  if (W.liveBlocker() === null) {
+    await W.showLive();
+    assert.ok(shown().includes("About Mortality"));
+    assert.ok(!shown().includes("500"));
+  } else assert.fail(`live is blocked: ${W.liveBlocker()}`);
+});
+
+test("ADR-0030: the saved line says how many cells were shortened", async () => {
+  const { W, d, document, sandbox } = await savedSetup();
+  document.l10n = { formatValue: async (id, args) => `${id}:${args?.count}` };
+  W.cellContent = sandbox.TabellifyCellContent.HIGHLIGHTS;
+  W.monitorData.papers[0].highlights = [{ text: "x".repeat(2500), comment: "", page: "1", tags: [{ tag: "Mortality" }] }];
+  W.renderMonitor();
+  W.onViewTableClick();
+  await W.onViewClick(click(d("tabellify-view-save")));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(d("tabellify-view-export-status-text").textContent, "Table saved. tabellify-view-saved-shortened:1");
 });
 
 test("006d AC8: readAnnotations reads tagged annotations in reading order and skips link-only files", () => {
@@ -4236,11 +4274,10 @@ test("009 AC1/AC6: the dialog adds, edits, moves and deletes (after asking with 
   assert.ok(!debug.some((m) => /Quality|Study design|Cohort|ITEM0101/.test(m)), "no names or values in Debug Output");
 });
 
-test("009 AC2/AC8: View table and Export CSV show the columns; a saved table leaves them out and says so", async () => {
+test("009 AC2/AC8: View table and Export CSV show the columns", async () => {
   const { W, d, document } = await ownSetup();
   Object.assign(W.strings, VIEW_STRINGS_TEXTS);
   W.onViewTableClick();
-  assert.equal(d("tabellify-view-own-note").hidden, false);
   const head = d("tabellify-view-head").children;
   assert.equal(head[0].children.at(-2).textContent, "Your columns");
   assert.deepEqual(head[1].children.slice(-3).map((th) => th.textContent), ["Design", "Size", "Include"]);

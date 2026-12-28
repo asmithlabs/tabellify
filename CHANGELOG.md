@@ -10,6 +10,11 @@ are never published.
 ## [Unreleased]
 
 ### Added
+- **Saved tables keep everything the table shows** (Feature 007c, ADR-0030): the highlight text of
+  the cells and your own columns, as they were when you saved. **Show live** uses the saved **Cells
+  show** choice and today's own columns. This needs a new file format (`tables.json` schema 3).
+  Older saved tables open unchanged, and the first save keeps the old file once as
+  `tables.v2.json`. Tabellify 0.3.0 cannot open the new format.
 - **Your own columns** (Feature 009). **Your columns…** above the table adds columns such as study
   design or sample size (text, number, choice, or yes or no); click a cell to type a value. A
   value belongs to the paper, so it shows in every collection. The columns can be sorted and are
@@ -20,8 +25,8 @@ are never published.
   text and real numbers. A text over Excel's cell limit is cut with "…" and counted in the message.
 - **Highlight text in the table** (Feature 006d). **Cells show** above the table switches the tag
   cells between ✓, the text of the highlights that carry the tag, and that text with your
-  comments, each with its page. **View table** and **Export CSV** show the same. The counts,
-  sorting and saved tables are unchanged; a saved table keeps only the ✓ marks.
+  comments, each with its page. **View table** and **Export CSV** show the same. The counts
+  and the sorting are unchanged.
 
 ## [0.3.0] - 2026-11-25
 

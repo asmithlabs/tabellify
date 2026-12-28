@@ -296,8 +296,6 @@ tabellify-view-heading = View table
 tabellify-view-not-saved = Not saved yet. Save table keeps this table with its name and description.
 tabellify-view-name-label = Name
 tabellify-view-name-help = Used as the name of the exported file.
-# Feature 006d: shown under the line above while the table's cells show highlight text.
-tabellify-view-cells-not-saved = A saved table keeps only the ✓ marks, not the highlight text. An export keeps the text.
 tabellify-view-description-label = Description
 tabellify-view-table-region =
     .aria-label = Table preview
@@ -340,7 +338,7 @@ tabellify-saved-error-name-empty = Type a name before saving.
 tabellify-saved-error-limit-tables = Tabellify keeps at most 100 saved tables. Delete one first.
 tabellify-saved-error-limit-rows = This table has more than 5,000 papers and cannot be saved.
 tabellify-saved-error-limit-columns = This table has more than 500 columns and cannot be saved.
-tabellify-saved-error-limit-file = The saved tables file would become too large. Delete some saved tables first.
+tabellify-saved-error-limit-file = The saved tables file would become too large. Delete some saved tables first, or set Cells show to ✓ only.
 # "View table" modal, Feature 007b. The heading and the save button change with the mode.
 tabellify-view-heading-saved = Saved table
 tabellify-view-save = Save table
@@ -348,6 +346,12 @@ tabellify-view-save-changes = Save changes
 # Before a date and the collection name: "Snapshot from 14 Nov 2026, 15:40 · F005 test".
 tabellify-view-meta-snapshot = Snapshot from
 tabellify-view-saved = Table saved.
+# ADR-0030: after a "saved" message when some cells held more text than a saved table keeps.
+tabellify-view-saved-shortened =
+    { $count ->
+        [one] { $count } cell had more text than a saved table can keep, so it was shortened.
+       *[other] { $count } cells had more text than a saved table can keep, so they were shortened.
+    }
 tabellify-view-changes-saved = Changes saved.
 # Live view of a saved table (rebuilt from the library now; nothing is changed).
 tabellify-view-show-live = Show live
@@ -445,5 +449,3 @@ tabellify-own-error-limit-choices = A column can have up to 100 choices.
 tabellify-own-error-number = Not saved, because this is not a number. Use digits and a point, such as 1250 or 0.5:
 tabellify-own-error-choice = Not saved, because this is not one of the column's choices:
 tabellify-own-error-gone = Not saved, because this column was deleted:
-# Under "View table" while the table has own columns.
-tabellify-view-own-not-saved = A saved table leaves out your own columns. An export keeps them.
