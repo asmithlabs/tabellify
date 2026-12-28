@@ -21,8 +21,8 @@
 // Q1 = C) authorizes exactly one more: IOUtils writes in src/content/layout-store.js, which
 // saves Tabellify's own layout.json in the same folder (never the Zotero library).
 // Feature 008 (docs/features/008-export-csv.md, AC17; ADR-0017 §3) authorizes a third: the
-// one IOUtils.writeUTF8 call in src/content/csv-export.js, which writes the CSV file to the
-// path the user chose in the save dialog (outside Tabellify's folder, never the library).
+// one IOUtils.writeUTF8 call in src/content/csv-export.js, and Feature 008b (ADR-0028 §4) the
+// one IOUtils.write call beside it, which write the CSV or Excel file to the path the user chose in the save dialog (outside Tabellify's folder, never the library).
 // That file has extra rules (the "F008 AC17" test below) that keep the write narrow.
 // Feature 007b (docs/features/007b-saved-tables.md, AC22; ADR-0018 §5) authorizes a fourth:
 // IOUtils writes in src/content/tables-store.js, which saves Tabellify's own tables.json
@@ -223,13 +223,14 @@ test("F007b AC22 / ADR-0018 §5 / F011 AC19 (ADR-0027 §2): tables-store.js writ
   assert.deepEqual(offenders, []);
 });
 
-test("F008 AC17 / ADR-0017 §3: csv-export.js writes only the user-chosen path, in one narrow call", () => {
+test("F008 AC17 / ADR-0017 §3: csv-export.js writes only the user-chosen path, in two narrow calls (F008b, ADR-0028 §4)", () => {
   const raw = readFileSync(join(srcDir, "content/csv-export.js"), "utf8");
   const code = codeOnly(raw);
   const count = (re) => (code.match(re) ?? []).length;
-  // Exactly one write call, and it is IOUtils.writeUTF8 (no other IOUtils / PathUtils member).
-  assert.equal(count(/\bIOUtils\.writeUTF8\(/g), 1, "exactly one IOUtils.writeUTF8( call");
-  assert.deepEqual([...code.matchAll(/\bIOUtils\s*\.\s*(\w+)/g)].map((m) => m[1]), ["writeUTF8"]);
+  // Exactly two write calls: IOUtils.writeUTF8 (CSV text) and IOUtils.write (Excel bytes), no
+  // other IOUtils / PathUtils member.
+  assert.deepEqual([...code.matchAll(/\bIOUtils\s*\.\s*(\w+)/g)].map((m) => m[1]), ["writeUTF8", "write"]);
+  assert.equal(count(/\bIOUtils\b/g), 2, "no other use of IOUtils");
   assert.equal(count(/\bPathUtils\b/g), 0, "no PathUtils");
   // The write options are built in exactly one place, from the picked path only, and the
   // platform write passes exportText's arguments straight through.
@@ -239,6 +240,12 @@ test("F008 AC17 / ADR-0017 §3: csv-export.js writes only the user-chosen path, 
   assert.match(code, /writeUTF8: \(path, text, options\) => IOUtils\.writeUTF8\(path, text, options\),/);
   assert.match(code, /await io\.writeUTF8\(path, text, this\.writeOptions\(path\)\)/);
   assert.equal(count(/\bio\.writeUTF8\(/g), 1, "exportText calls io.writeUTF8 once");
+  assert.match(code, /write: \(path, bytes, options\) => IOUtils\.write\(path, bytes, options\),/);
+  assert.match(code, /await io\.write\(path, bytes, this\.writeOptions\(path\)\)/);
+  assert.equal(count(/\bio\.write\(/g), 1, "exportBytes calls io.write once");
+  // The dialog offers only the two known file types.
+  assert.match(code, /EXTENSIONS: \["csv", "xlsx"\],/);
+  assert.match(code, /const type = this\.EXTENSIONS\.includes\(extension\) \? extension : this\.EXTENSIONS\[0\];/);
   // No mode option (the default "overwrite" is wanted; "append" is never allowed), no backup.
   assert.doesNotMatch(raw, /\bmode\s*:/);
   assert.doesNotMatch(raw, /backupFile|flush\s*:/);

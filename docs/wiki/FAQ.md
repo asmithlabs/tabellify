@@ -91,8 +91,8 @@ A saved table's snapshot is the table exactly as you saved it. **Show live** reb
 your library today with the same settings. See [Saved Tables](Saved-Tables#snapshot-or-live).
 
 **Can I export to Excel?**
-Export CSV opens in Excel, with accents shown correctly. A native Excel (XLSX) export is
-**Planned** for later. See [Export](Export).
+Yes. **Export Excel** under the table saves an `.xlsx` file with the same table. See
+[Export](Export#the-excel-file).
 
 **Can a cell show the highlighted text instead of ✓?**
 Not yet. This is **Planned** for later.

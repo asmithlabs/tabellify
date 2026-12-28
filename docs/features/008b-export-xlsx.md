@@ -1,6 +1,7 @@
 # Feature 008b: Export to Excel (XLSX)
 
-- **Status:** Approved for building (owner's go-ahead, 2026-12-27; every recommendation below)
+- **Status:** Built (owner's go-ahead 2026-12-27, every recommendation below), **waiting for the
+  smoke test** in Zotero and Excel
 - **Branch:** `feat/008b-export-xlsx`
 - **Related ADRs:** **0028**, 0017, 0011, 0015
 - **Process:** prototype mode, one smoke test
@@ -16,25 +17,25 @@ table**, saved tables list); one sheet with the same rows, columns and order as 
 **Out of scope:** colours, several sheets, charts, importing.
 
 ## Acceptance criteria
-- [ ] AC1 `[auto]` The sheet has the same header rows, papers and values as the CSV of the same
+- [x] AC1 `[auto]` The sheet has the same header rows, papers and values as the CSV of the same
   table. Tag cells are the number 1 where the CSV has `1`; k and M are numbers.
-- [ ] AC2 `[auto]` A group name is one merged cell above its tags; ungrouped tags have an empty
+- [x] AC2 `[auto]` A group name is one merged cell above its tags; ungrouped tags have an empty
   cell above them. The header rows and the Title column stay visible while scrolling.
-- [ ] AC3 `[auto]` Text starting with `=`, `+`, `-` or `@` is a text cell, unchanged; the file
+- [x] AC3 `[auto]` Text starting with `=`, `+`, `-` or `@` is a text cell, unchanged; the file
   holds no formula. `&`, `<`, `>`, emoji and forbidden control characters give a valid file.
-- [ ] AC4 `[auto]` A cell over Excel's limits is cut with "…", and the status line says how many
+- [x] AC4 `[auto]` A cell over Excel's limits is cut with "…", and the status line says how many
   were cut.
-- [ ] AC5 `[auto]` The ZIP is valid: every entry's checksum matches, checked with the test
+- [x] AC5 `[auto]` The ZIP is valid: every entry's checksum matches, checked with the test
   helper that already reads the `.xpi`.
-- [ ] AC6 `[auto]` The write guard allows exactly one `IOUtils.write` call, in `csv-export.js`,
+- [x] AC6 `[auto]` The write guard allows exactly one `IOUtils.write` call, in `csv-export.js`,
   with the picked path and a temp file. Cancel writes nothing.
-- [ ] AC7 `[auto]` Debug Output has counts only.
+- [x] AC7 `[auto]` Debug Output has counts only.
 - [ ] AC8 `[manual]` The file opens in Excel or Numbers without a repair message, with accents,
   merged group names and wrapped titles.
 
 ## Design
-`xlsx-model.js` reuses `TabellifyCsv.rows()`, so the two exports cannot differ. If highlight text
-in cells (006d) is merged first, those cells wrap and hold the same text. `exportCsv` in
+`xlsx-model.js` reuses `TabellifyCsv.rows()`, so the two exports cannot differ. Cells that
+show highlight text (006d) wrap and hold the same text. `exportCsv` in
 `workspace.js` gets a `format` (`csv` or `xlsx`) and is otherwise the same flow, including "one
 export at a time".
 
@@ -45,6 +46,17 @@ the workspace document is a standard web API; the smoke test confirms it.
 
 ## Data safety
 Reads nothing new. Writes one file where the user chose. Nothing in the library changes.
+
+## Smoke test (owner, dev profile)
+1. In the dev Zotero window, open the **Tabellify** tab and choose a collection with tagged papers.
+2. Click **Export Excel** under the table and save the file. *What you should see:* "Excel file
+   saved:" and the location.
+3. Open the file in Excel or Numbers. *What you should see:* no repair message; group names over
+   their columns; titles wrapped, with accents; the header rows stay when you scroll down.
+4. Back in Zotero, set **Cells show** to **Highlight text** and export again. *What you should
+   see:* the highlight text in the cells, one highlight per line.
+5. Click **View table**, change the Name, and click **Export Excel** there. *What you should see:*
+   the save dialog suggests that name.
 
 ## Task breakdown
 | # | Task | File scope |

@@ -30,6 +30,8 @@ sandbox. Stores and the CSV writer get a fake file system or fake I/O.
 | `layout-store.test.mjs` | `layout.json` store with a fake `fs` |
 | `regroup-model.test.mjs` | Every drop rule (edges, fallbacks, emptied group turns into a tag) and where things land |
 | `csv-model.test.mjs` | CSV rows, quoting, BOM, formula guard, file names |
+| `cell-content-model.test.mjs` | Passages per cell, cleaning, the three modes |
+| `xlsx-model.test.mjs` | The Excel file read back: cells, merges, escaping, limits, checksums |
 | `csv-export.test.mjs` | Save dialog and write with a fake `io` (cancel writes nothing, one write) |
 | `saved-tables-model.test.mjs` | `tables.json` validation, snapshot, live view, limits |
 | `tables-store.test.mjs` | `tables.json` store with a fake `fs` |

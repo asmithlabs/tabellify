@@ -10,6 +10,9 @@ are never published.
 ## [Unreleased]
 
 ### Added
+- **Export Excel** (Feature 008b) next to every **Export CSV**: the same table as an `.xlsx` file,
+  with group names merged above their columns, header rows and titles that stay visible, wrapped
+  text and real numbers. A text over Excel's cell limit is cut with "…" and counted in the message.
 - **Highlight text in the table** (Feature 006d). **Cells show** above the table switches the tag
   cells between ✓, the text of the highlights that carry the tag, and that text with your
   comments, each with its page. **View table** and **Export CSV** show the same. The counts,

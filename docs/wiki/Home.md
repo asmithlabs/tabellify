@@ -25,13 +25,12 @@ Version **0.3.0** works with **Zotero 10.0.x**.
 - Follow Zotero's light or dark look.
 - Show the finished table with **View table**, with a Name and a Description.
 - Save tables and open them later, as saved or rebuilt from your library now.
-- Export any table as a CSV file for Excel, Numbers, R or Python.
+- Show the text of your highlights in the cells instead of a ✓.
+- Export any table as an Excel file, or as a CSV file for Numbers, R or Python.
 
 ## Coming later
 
-- Highlight text in table cells, instead of a ✓.
 - More column options, such as your own columns.
-- Excel (XLSX) export.
 - AI-assisted filling of the table.
 
 ## For researchers

@@ -1,7 +1,7 @@
 # Export
 
-Tabellify saves a table as a **CSV** file that you can open in Excel, Numbers, LibreOffice,
-R, Python or any other tool. The file contains **exactly what the table shows**: the same
+Tabellify saves a table as a **CSV** file (for Numbers, LibreOffice, R, Python or any other
+tool) or as an **Excel** file (`.xlsx`). The file contains **exactly what the table shows**: the same
 columns in the same order and the same papers in the same order. Exporting never changes your
 Zotero library.
 
@@ -16,6 +16,9 @@ Zotero library.
    folder, change the name if you like, and click the dialog's save button.
 
 **What you should see:** under the button, "CSV saved:" followed by the file's location.
+
+**Export Excel**, next to it, does the same with an Excel file; see
+[The Excel file](#the-excel-file).
 
 - **Cancel** in the dialog does nothing and shows no message.
 - If a file with that name already exists, your computer's save dialog asks whether to
@@ -32,6 +35,8 @@ Zotero library.
   after the table.
 - In a **Saved table** panel, **Export CSV** exports what is shown: the snapshot, or the live
   table after **Show live**.
+
+**Export Excel** is next to **Export CSV** in all these places and works the same way.
 
 See [Saved Tables](Saved-Tables). Characters that are not allowed in file names (such as
 `/ \ ? * : | " < >`) are removed from the suggested name, and it is shortened to 80
@@ -108,22 +113,33 @@ Smith 2020,1,,1,2,3
   or their full-width forms), Tabellify puts an apostrophe `'` in front of it and quotes the
   cell. In the spreadsheet you see the text, not a formula result.
 
+## The Excel file
+
+**Export Excel** saves one sheet named "Table" with the same rows, columns and order as the CSV.
+It differs in these ways:
+
+- A group name is **one merged cell** above its tag columns.
+- The header rows and the Title column **stay visible** while you scroll. Long text wraps.
+- A ✓ is the number `1`, and k and M are numbers, so you can add them up.
+- Titles and tags that start with `=`, `+`, `-` or `@` need no apostrophe: every text is stored
+  as text, and the file never contains a formula.
+- Excel allows 32,767 characters and 253 line breaks in one cell. A longer text is cut and ends
+  with "…", and the message under the button says how many cells were cut. The CSV has all of it.
+
 ## Messages
 
-- "CSV saved:" followed by the file's location: the export worked.
+- "CSV saved:" or "Excel file saved:" followed by the file's location: the export worked.
 - "The save dialog could not be opened. Nothing was saved." Try again. If it keeps
   happening, [report a bug](Troubleshooting#reporting-a-bug).
-- "The CSV file could not be saved. Check that you can write to this folder, then try
-  again:" followed by the location. Pick another folder (for example Documents). The old
+- "The CSV file could not be saved." or "The Excel file could not be saved.", followed by the
+  location. Pick another folder (for example Documents). The old
   file, if there was one, is unchanged.
 
-Only one export runs at a time; the **Export CSV** buttons are disabled until it finishes.
+Only one export runs at a time; the export buttons are disabled until it finishes.
 
 ## Planned
 
 These are not available yet:
 
-- Excel (XLSX) export.
 - Copying the table to the clipboard.
 - Extra columns in the file, such as authors, year or item key.
-- Highlight text in cells, instead of `1`.

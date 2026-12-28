@@ -19,7 +19,7 @@ copy of the table: the same columns (including **Subcollection**, if shown), pap
 group header rows, ✓ cells and k/M as in the workspace, without grips or sort buttons. A wide table scrolls
 inside the panel.
 
-- **Name** (up to 200 characters) is also used as the name of the exported CSV file.
+- **Name** (up to 200 characters) is also used as the name of the exported file.
 - **Description** (up to 2,000 characters) is for your own notes about the table. It is not
   written into the CSV file.
 - Buttons: **Save table**, **Export CSV** (see [Export](Export)) and **Close**. **Esc** also
@@ -70,7 +70,7 @@ heading shows how many tables are listed.
 - Saved tables of every library are kept together in one list. **All collections** shows
   them all, whichever library the chosen collection is in.
 - **Open** shows the table in the **Saved table** panel.
-- **Export CSV** exports the saved snapshot; see [Export](Export).
+- **Export CSV** and **Export Excel** export the saved snapshot; see [Export](Export).
 - **Delete** asks "Delete this saved table? This cannot be undone." with **Delete** and
   **Cancel**. After deleting you see "Saved table deleted."
 
@@ -92,7 +92,7 @@ table** panel:
 - **Save as new table** (only in the live view) keeps the old table and saves the live
   version as a new one. You see "Saved as a new table."
 - **Save changes** saves your edits to Name and Description. You see "Changes saved."
-- **Export CSV** exports what is shown: the snapshot or the live table.
+- **Export CSV** and **Export Excel** export what is shown: the snapshot or the live table.
 - **Close** closes the panel.
 
 Notes on the live view:
@@ -146,4 +146,3 @@ These are not available yet:
 
 - Loading a saved table back into the workspace, version history, undoing a delete, and
   sharing or importing saved tables.
-- Excel (XLSX) export.

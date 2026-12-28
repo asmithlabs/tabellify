@@ -29,7 +29,7 @@ when Zotero is maximized or in full screen.
    are used.** See [Tag Monitor](Tag-Monitor). While several collections are shown, a
    line under the row starts with **Showing:** and names them.
 3. **Saved tables** (closed by default; click it to open). Your saved tables with **Open**,
-   **Export CSV** and **Delete**. See [Saved Tables](Saved-Tables).
+   **Export CSV**, **Export Excel** and **Delete**. See [Saved Tables](Saved-Tables).
 4. **Tags and groups** box, with its help line and suggestion list. This is where you build
    the codebook. Messages about the codebook ("Codebook saved.", errors) appear right under
    it. See [Codebooks](Codebooks).
@@ -42,7 +42,7 @@ when Zotero is maximized or in full screen.
 8. **The table:** one row per paper; Title, **Subcollection** (only when the table covers
    more than one collection), one column per codebook tag, and **k/M**. See
    [Table Builder](Table-Builder).
-9. **View table** and **Export CSV** buttons under the table, shown only when the table has
+9. **View table**, **Export CSV** and **Export Excel** buttons under the table, shown only when the table has
    papers. See [Saved Tables](Saved-Tables) and [Export](Export).
 
 ## Which papers are shown

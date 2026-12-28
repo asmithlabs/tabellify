@@ -133,6 +133,30 @@ test("AC15: never throws, even with odd errors and missing options", async () =>
   assert.equal(r3.errorName, "Error");
 });
 
+test("008b AC6: exportBytes writes the bytes once with write(), asks for .xlsx, and Cancel writes nothing", async () => {
+  const bytes = Uint8Array.from([80, 75, 3, 4]);
+  const calls = [];
+  const io = (picked) => ({
+    async pickSavePath(options) { calls.push(["pick", options]); return picked; },
+    async writeUTF8() { throw new Error("must not run"); },
+    async write(path, data, options) { calls.push(["write", path, data, options]); return data.length; },
+  });
+  const path = "/Users/me/Desktop/x.xlsx";
+  const result = await X.exportBytes(bytes, { ...OPTIONS, extension: "exe" }, io({ path, replace: false }));
+  assert.deepEqual(plain(result), { status: "saved", path, bytes: 4, replaced: false });
+  assert.equal(calls[0][1].extension, "xlsx");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1][1], path);
+  assert.equal(calls[1][2], bytes, "bytes passed through unchanged");
+  assert.deepEqual(plain(calls[1][3]), { tmpPath: `${path}.tabellify-tmp` });
+  calls.length = 0;
+  assert.equal((await X.exportBytes(bytes, OPTIONS, io(null))).status, "cancelled");
+  assert.equal(calls.filter((c) => c[0] === "write").length, 0);
+  // A failing write is reported, not thrown.
+  const broken = { ...io({ path }), async write() { throw Object.assign(new Error("x"), { name: "NotAllowedError" }); } };
+  assert.equal((await X.exportBytes(bytes, OPTIONS, broken)).errorName, "NotAllowedError");
+});
+
 test("AC15: writeOptions derives tmpPath from the path only", () => {
   assert.deepEqual(plain(X.writeOptions("/a/b.csv")), { tmpPath: "/a/b.csv.tabellify-tmp" });
 });

@@ -54,7 +54,8 @@
        saved-tables-model.js (F007b, ADR-0018: pure rules for saved tables; uses the
        tag-monitor and table-layout models) and tables-store.js (F007b: loads and saves the
        saved tables file, uses that model) define TabellifySavedTables and TabellifyTablesStore.
-       csv-model.js (F008: pure CSV builder) and csv-export.js (F008, ADR-0017: the save
+       csv-model.js (F008: pure CSV builder), xlsx-model.js (F008b: pure Excel builder,
+       TabellifyXlsx, uses the CSV rows) and csv-export.js (F008, ADR-0017: the save
        dialog and the one write of the exported file) define TabellifyCsv and
        TabellifyCsvExport for workspace.js.
        workspace.js only waits for "load" here, so the elements further down exist when it
@@ -73,6 +74,7 @@
   <script src="chrome://tabellify/content/tables-store.js"/>
   <script src="chrome://tabellify/content/cell-content-model.js"/>
   <script src="chrome://tabellify/content/csv-model.js"/>
+  <script src="chrome://tabellify/content/xlsx-model.js"/>
   <script src="chrome://tabellify/content/csv-export.js"/>
   <script src="chrome://tabellify/content/workspace.js"/>
 
@@ -317,6 +319,8 @@
       <html:button id="tabellify-view-table" data-l10n-id="tabellify-view-table"
                    aria-haspopup="dialog"></html:button>
       <html:button id="tabellify-export-csv" data-l10n-id="tabellify-export-csv"></html:button>
+      <!-- Feature 008b: the same table as an Excel file. -->
+      <html:button id="tabellify-export-xlsx" data-l10n-id="tabellify-export-xlsx"></html:button>
       <html:p id="tabellify-export-status" role="status" hidden="hidden">
         <html:span id="tabellify-export-status-text"></html:span>
         <html:code id="tabellify-export-status-path" hidden="hidden"></html:code>
@@ -375,6 +379,7 @@
         <html:button id="tabellify-view-update" hidden="hidden"></html:button>
         <html:button id="tabellify-view-save-new" hidden="hidden"></html:button>
         <html:button id="tabellify-view-export" data-l10n-id="tabellify-export-csv"></html:button>
+        <html:button id="tabellify-view-export-xlsx" data-l10n-id="tabellify-export-xlsx"></html:button>
         <html:button id="tabellify-view-close" data-l10n-id="tabellify-view-close"></html:button>
         <html:p id="tabellify-view-export-status" role="status" hidden="hidden">
           <html:span id="tabellify-view-export-status-text"></html:span>

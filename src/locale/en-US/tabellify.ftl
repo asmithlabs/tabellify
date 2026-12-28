@@ -268,6 +268,17 @@ tabellify-export-filter = CSV files
 tabellify-export-saved = CSV saved:
 tabellify-export-picker-error = The save dialog could not be opened. Nothing was saved.
 tabellify-export-write-error = The CSV file could not be saved. Check that you can write to this folder, then try again:
+# Feature 008b: the same for "Export Excel".
+tabellify-export-xlsx = Export Excel
+tabellify-export-dialog-title-xlsx = Export table as Excel
+tabellify-export-filter-xlsx = Excel files
+tabellify-export-saved-xlsx = Excel file saved:
+tabellify-export-saved-xlsx-cut =
+    { $count ->
+        [one] Excel file saved ({ $count } cell was too long for Excel and ends with "…"):
+       *[other] Excel file saved ({ $count } cells were too long for Excel and end with "…"):
+    }
+tabellify-export-write-error-xlsx = The Excel file could not be saved. Check that you can write to this folder, then try again:
 # Suggested file name when the collection name has no usable characters (the date follows).
 tabellify-export-file-fallback = Tabellify table
 tabellify-csv-header-k = Tags used (k)
@@ -284,9 +295,9 @@ tabellify-view-table = View table
 tabellify-view-heading = View table
 tabellify-view-not-saved = Not saved yet. Save table keeps this table with its name and description.
 tabellify-view-name-label = Name
-tabellify-view-name-help = Used as the name of the exported CSV file.
+tabellify-view-name-help = Used as the name of the exported file.
 # Feature 006d: shown under the line above while the table's cells show highlight text.
-tabellify-view-cells-not-saved = A saved table keeps only the ✓ marks, not the highlight text. Export CSV keeps the text.
+tabellify-view-cells-not-saved = A saved table keeps only the ✓ marks, not the highlight text. An export keeps the text.
 tabellify-view-description-label = Description
 tabellify-view-table-region =
     .aria-label = Table preview

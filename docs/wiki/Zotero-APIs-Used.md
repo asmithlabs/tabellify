@@ -63,7 +63,8 @@ The read-only guarantee for these calls is recorded in api-notes; the write guar
 | API | Used for | File |
 |---|---|---|
 | `ChromeUtils.importESModule("chrome://zotero/content/modules/filePicker.mjs")` → `FilePicker` (`modeSave`, `appendFilter`, `defaultString`, `defaultExtension`, `show`) | The save dialog (runtime check RT-S2 recorded as passed in api-notes) | `csv-export.js` |
-| `IOUtils.writeUTF8(path, text, { tmpPath })` | The one write outside Tabellify's folder | `csv-export.js` |
+| `IOUtils.writeUTF8(path, text, { tmpPath })` | Writes the CSV where the user chose | `csv-export.js` |
+| `IOUtils.write(path, bytes, { tmpPath })` | Writes the Excel file where the user chose | `csv-export.js` |
 
 ## Workspace page (standard web platform)
 
