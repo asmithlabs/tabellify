@@ -39,7 +39,8 @@ JavaScript with access to Zotero internals and the file system.
 | `src/content/cell-content-model.js` | Pure: what a tag cell shows: ✓, highlight text or comments (F006d) |
 | `src/content/xlsx-model.js` | Pure: the Excel workbook's XML and ZIP container (F008b, ADR-0028) |
 | `src/content/saved-tables-model.js` | Pure: `tables.json` shape, snapshot, live view (ADR-0018) |
-| `src/content/codebook-store.js`, `layout-store.js`, `tables-store.js` | The only writers of `codebooks.json`, `layout.json`, `tables.json` (IOUtils, injectable `fs`) |
+| `src/content/custom-columns-model.js` | Pure: your own columns: checks, edits, sorting (F009, ADR-0029) |
+| `src/content/codebook-store.js`, `layout-store.js`, `tables-store.js`, `columns-store.js` | The only writers of `codebooks.json`, `layout.json`, `tables.json`, `columns.json` (IOUtils, injectable `fs`) |
 | `src/content/csv-export.js` | Save dialog + the only writes outside Tabellify's folder: CSV text and Excel bytes (ADR-0017, ADR-0028) |
 | `src/content/icons/` | Reader section icons |
 | `src/locale/en-US/tabellify.ftl` | All strings |

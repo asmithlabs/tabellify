@@ -64,11 +64,15 @@ when you first save something.
 - **`tables.json`**: your saved tables: Name, Description, settings and a **snapshot that
   includes paper titles**, item keys, and collection, subcollection, group and tag names.
   Created when you first click **Save table**.
+- **`columns.json`**: your own columns and every value you typed in them, by Zotero's internal
+  library and item keys. It holds no paper titles. Created when you add your first column. These
+  values exist nowhere else, so include this file in your backup.
 - **`tables.v1.json`**: only if you saved tables with Tabellify 0.2.x. The newer Tabellify
   stores saved tables in a new format, so the first time you save after updating, it keeps a
   one-time copy of your old `tables.json` under this name. It is never overwritten. See
   [Going back to an older Tabellify](#going-back-to-an-older-tabellify).
-- **`.bak` files** (`codebooks.json.bak`, `layout.json.bak`, `tables.json.bak`): the previous
+- **`.bak` files** (`codebooks.json.bak`, `layout.json.bak`, `tables.json.bak`,
+  `columns.json.bak`): the previous
   version of each file, from the second save on. `tables.json.bak` can still contain a table
   you just deleted, until the next save.
 - **`codebooks.v1.json`**: only if you used an early development build of Tabellify whose
@@ -85,7 +89,7 @@ Notes:
   large or made by a newer Tabellify is **never overwritten**; Tabellify shows a message with
   the file's location and turns saving off for that file.
 - These files are **not synced** by Zotero sync. On a second computer you start with an
-  empty codebook and no saved tables.
+  empty codebook, no saved tables and none of your own columns.
 - **CSV and Excel exports** are written only to the location you pick in the save dialog (during the
   write, a temporary file ending in `.tabellify-tmp` briefly sits next to it). See
   [Export](Export).

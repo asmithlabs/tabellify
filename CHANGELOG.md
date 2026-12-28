@@ -10,6 +10,11 @@ are never published.
 ## [Unreleased]
 
 ### Added
+- **Your own columns** (Feature 009). **Your columns…** above the table adds columns such as study
+  design or sample size (text, number, choice, or yes or no); click a cell to type a value. A
+  value belongs to the paper, so it shows in every collection. The columns can be sorted and are
+  in **View table** and the exports. Kept in the new file `columns.json`, never in the Zotero
+  library, and not synced.
 - **Export Excel** (Feature 008b) next to every **Export CSV**: the same table as an `.xlsx` file,
   with group names merged above their columns, header rows and titles that stay visible, wrapped
   text and real numbers. A text over Excel's cell limit is cut with "…" and counted in the message.

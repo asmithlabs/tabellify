@@ -131,7 +131,7 @@ test("F004: codebook-model.js and codebook-store.js load after include.js, befor
 
 test("F004: codebook Fluent IDs used from JS exist in tabellify.ftl", () => {
   // 1. The lists workspace.js formats at start-up (F004 codebook, F005 tag monitor).
-  const listed = ["CODEBOOK_STRINGS", "MONITOR_STRINGS", "COLLECTION_STRINGS", "LAYOUT_STRINGS", "EXPORT_STRINGS", "VIEW_STRINGS", "SAVED_STRINGS"].flatMap((name) => {
+  const listed = ["CODEBOOK_STRINGS", "MONITOR_STRINGS", "COLLECTION_STRINGS", "LAYOUT_STRINGS", "EXPORT_STRINGS", "VIEW_STRINGS", "SAVED_STRINGS", "OWN_STRINGS"].flatMap((name) => {
     const list = new RegExp(`${name}:\\s*\\[([\\s\\S]*?)\\]`).exec(js)?.[1] ?? "";
     return [...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
   });
@@ -145,7 +145,7 @@ test("F004: codebook Fluent IDs used from JS exist in tabellify.ftl", () => {
     assert.ok(ftlIds.has(id), `${id} missing from tabellify.ftl`);
   }
   // Every ID shown by text()/showCodebookStatus must have been formatted at start-up.
-  for (const id of literal) assert.ok(listed.includes(id), `${id} is not in CODEBOOK_STRINGS, MONITOR_STRINGS, COLLECTION_STRINGS, LAYOUT_STRINGS, EXPORT_STRINGS, VIEW_STRINGS or SAVED_STRINGS`);
+  for (const id of literal) assert.ok(listed.includes(id), `${id} is not in CODEBOOK_STRINGS, MONITOR_STRINGS, COLLECTION_STRINGS, LAYOUT_STRINGS, EXPORT_STRINGS, VIEW_STRINGS, SAVED_STRINGS or OWN_STRINGS`);
 });
 
 test("F003: Fluent IDs used in workspace.js exist in tabellify.ftl", () => {
@@ -430,7 +430,7 @@ test("Owner 2026-11-13: header = grip, Title, (tag groups), k/M; tag row and <co
   assert.match(xhtml, /<html:colgroup id="tabellify-items-cols">/);
   // Group headers are inserted before k/M, so k/M stays last.
   assert.match(js, /groupRow\.insertBefore\(th, countHeader\)/);
-  assert.match(js, /tr\.append\(this\.rowGripCell\(paper\), title, \.\.\.\(place \? \[place\] : \[\]\), \.\.\.tagCells, count\)/);
+  assert.match(js, /tr\.append\(this\.rowGripCell\(paper\), title, \.\.\.\(place \? \[place\] : \[\]\), \.\.\.tagCells, \.\.\.ownCells, count\)/);
 });
 
 test("Owner 2026-11-13: only numeric paper IDs are put into CSS selectors (never tag names)", () => {
@@ -459,6 +459,9 @@ test("F006a AC17 / F006b AC12 / F006c AC15 / F008 AC17 / F007b AC22: script orde
     "table-layout-model.js",
     "regroup-model.js",
     "layout-store.js",
+    // F009 (ADR-0029): your own columns, after the tag monitor model (compareText).
+    "custom-columns-model.js",
+    "columns-store.js",
     "saved-tables-model.js",
     "tables-store.js",
     // F006d: what the tag cells show, before the CSV model that uses it.
@@ -1093,8 +1096,8 @@ test("F011 AC26: the five picker listeners are added in init and removed in onUn
     assert.match(init, new RegExp(`picker\\.addEventListener\\("${type}", this\\.${fn}\\)`), `${type} added`);
     assert.match(unload, new RegExp(`picker\\?\\.removeEventListener\\("${type}", TabellifyWorkspace\\.${fn}\\)`), `${type} removed`);
   }
-  // showModal only for the two dialogs, both in workspace.js.
-  assert.equal((js.match(/\.showModal\(\)/g) ?? []).length, 2);
+  // showModal only for the three dialogs (F009 added "Your columns"), all in workspace.js.
+  assert.equal((js.match(/\.showModal\(\)/g) ?? []).length, 3);
 });
 
 test("F011 AC26: picker names go in as text (label textContent, new Option); checkbox IDs are numeric; the mixed look is set from state", () => {
@@ -1108,4 +1111,57 @@ test("F011 AC26: picker names go in as text (label textContent, new Option); che
   const pickerCode = /SUMMARY_NAMES_SHOWN:([\s\S]*?)MONITOR_STRINGS:/.exec(js)?.[1] ?? "";
   assert.ok(pickerCode.length > 1000, "picker section found");
   assert.doesNotMatch(pickerCode, /\bZotero\.(?!logError\b)\w+/);
+});
+
+// ---------------------------------------------------------------------------------------
+// Feature 009
+// ---------------------------------------------------------------------------------------
+
+test("F009 AC9: the model is pure; the store has no Zotero; workspace.js never names the file", () => {
+  const model = code("content/custom-columns-model.js");
+  const store = code("content/columns-store.js");
+  assert.match(model, /var TabellifyCustomColumns\b/, "model not found (check is vacuous)");
+  assert.doesNotMatch(model, /\b(?:Zotero|window|document|IOUtils|PathUtils|Services|ChromeUtils)\b/);
+  assert.match(store, /var TabellifyColumnsStore\b/, "store not found (check is vacuous)");
+  assert.doesNotMatch(store, /\b(?:Zotero|window|document|Services|ChromeUtils)\b/);
+  assert.doesNotMatch(js, /columns\.json/);
+  assert.match(js, /this\.ownDir = TabellifyCodebookStore\.dataDir\(\)/);
+});
+
+test("F009: OWN_STRINGS and the model's ERR ids exist in tabellify.ftl and are formatted", () => {
+  const list = /OWN_STRINGS:\s*\[([\s\S]*?)\]/.exec(js)?.[1] ?? "";
+  const ids = [...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(ids.length >= 25, "OWN_STRINGS not found (check is vacuous)");
+  for (const id of ids) assert.ok(ftlIds.has(id), `${id} missing from tabellify.ftl`);
+  const errors = [...(/ERR: \{([\s\S]*?)\}/.exec(code("content/custom-columns-model.js"))?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(errors.length, 8);
+  for (const id of errors) assert.ok(ids.includes(id), `${id} is not in OWN_STRINGS`);
+  for (const id of ["tabellify-own-delete-question", "tabellify-own-columns", "tabellify-view-own-not-saved"]) assert.ok(ftlIds.has(id), id);
+  assert.match(js, /await this\.formatStrings\(this\.OWN_STRINGS\)/);
+  // Every type in the list has its label.
+  for (const type of ["text", "number", "choice", "yesno"]) {
+    assert.match(xhtml, new RegExp(`<html:option value="${type}" data-l10n-id="tabellify-own-type-${type}">`));
+  }
+});
+
+test("F009: the five new listeners are added in init and removed in onUnload", () => {
+  const init = /async init\(\) \{([\s\S]*?)\n  \},/.exec(js)?.[1] ?? "";
+  const unload = /onUnload: \(\) => \{([\s\S]*?)\n  \},/.exec(js)?.[1] ?? "";
+  assert.match(init, /table\.addEventListener\("focusout", this\.onTableFocusout\)/);
+  assert.match(unload, /table\?\.removeEventListener\("focusout", TabellifyWorkspace\.onTableFocusout\)/);
+  for (const [type, fn] of [["click", "onColumnsClick"], ["change", "onColumnsChange"], ["keydown", "onColumnsKeydown"], ["close", "onColumnsClose"]]) {
+    assert.match(init, new RegExp(`columnsDialog\\.addEventListener\\("${type}", this\\.${fn}\\)`), `${type} added`);
+    assert.match(unload, new RegExp(`columnsDialog\\?\\.removeEventListener\\("${type}", TabellifyWorkspace\\.${fn}\\)`), `${type} removed`);
+  }
+});
+
+test("F009 AC9: names and values reach the page only as text", () => {
+  assert.match(js, /name\.textContent = column\.name;/);
+  assert.match(js, /button\.textContent = own\[i\]\.name;/);
+  assert.match(js, /this\.el\("tabellify-own-status-detail"\)\.textContent = detail;/);
+  // No log line of the section names a column, a value, a key or a choice.
+  const section = js.slice(js.indexOf("OWN_STRINGS: ["));
+  const logs = [...section.matchAll(/this\.log\(([\s\S]*?)\);/g)].map((m) => m[1]);
+  assert.ok(logs.length >= 6, "log calls not found (check is vacuous)");
+  for (const line of logs) assert.doesNotMatch(line, /\.name\b(?! \?\?)|typed|value\b|paperKey|choices/);
 });

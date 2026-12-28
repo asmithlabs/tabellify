@@ -70,7 +70,7 @@ function setup(gate) {
   // `new Option(label, value)` fills the collection dropdown.
   const Option = function Option(text, value) { this.text = text; this.value = value; };
   const sandbox = vm.createContext({ Zotero, document, Option });
-  for (const name of ["codebook-model.js", "tag-monitor-model.js", "table-layout-model.js", "cell-content-model.js", "workspace.js"]) {
+  for (const name of ["codebook-model.js", "tag-monitor-model.js", "table-layout-model.js", "cell-content-model.js", "custom-columns-model.js", "workspace.js"]) {
     const file = join(contentDir, name);
     vm.runInContext(readFileSync(file, "utf8"), sandbox, { filename: file });
   }

@@ -26,11 +26,12 @@ Version **0.3.0** works with **Zotero 10.0.x**.
 - Show the finished table with **View table**, with a Name and a Description.
 - Save tables and open them later, as saved or rebuilt from your library now.
 - Show the text of your highlights in the cells instead of a ✓.
+- Add your own columns, such as study design or sample size, and type values per paper.
 - Export any table as an Excel file, or as a CSV file for Numbers, R or Python.
 
 ## Coming later
 
-- More column options, such as your own columns.
+- More column options, such as column widths.
 - AI-assisted filling of the table.
 
 ## For researchers

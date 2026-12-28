@@ -39,6 +39,10 @@
  * "1". Papers without `cells` give exactly the file 0.3.0 writes. (Uses TabellifyCellContent,
  * loaded before this file, only for papers with `cells`.)
  *
+ * Feature 009: the user's own columns (`view.ownColumns`, with each paper's values in `own`)
+ * come after the tag columns and before k and M, with the header "Your columns" above them, as
+ * on screen. (Uses TabellifyCustomColumns, loaded before this file, only when there are any.)
+ *
  * Classic script (no import/export): workspace.xhtml loads it with <script>, and its one
  * global, TabellifyCsv, is then visible to workspace.js. Never changes its inputs.
  */
@@ -143,10 +147,11 @@ var TabellifyCsv = {
    *   papers?: Array<{ title?: string, untitled?: boolean, count?: number, total?: number,
    *     groups?: Array<{ present?: string[] }>, subcollections?: string[],
    *     cells?: Map<string, Array<{ text: string, comment: string, page: string }>> }>,
-   *   counting?: boolean, subcollectionColumn?: boolean }} view  What the table shows now
+   *   counting?: boolean, subcollectionColumn?: boolean,
+   *   ownColumns?: Array<{ name: string, type: string }> }} view  What the table shows now
    *   (workspace.js tableGroups / tableRows / tableCounting / the Subcollection column)
-   * @param {{ title: string, untitled: string, k: string, m: string, subcollection?: string, page?: string }} labels
-   *   Fluent texts
+   * @param {{ title: string, untitled: string, k: string, m: string, subcollection?: string, page?: string,
+   *   own?: string, yes?: string, no?: string }} labels  Fluent texts
    * @returns {string[][]}
    */
   rows(view, labels) {
@@ -164,15 +169,19 @@ var TabellifyCsv = {
       tag: this.str(tag),
       above: this.isUngrouped(g) ? "" : this.str(g.name),
     })));
+    const own = view?.ownColumns ?? []; // F009
     const tagRow = [
       this.str(labels?.title),
       ...(places ? [this.str(labels?.subcollection)] : []),
       ...columns.map((c) => c.tag),
+      ...own.map((c) => this.str(c.name)),
       this.str(labels?.k),
       this.str(labels?.m),
     ];
     const out = [];
-    if (this.headerRowCount(groups) === 2) out.push(["", ...(places ? [""] : []), ...columns.map((c) => c.above), "", ""]);
+    if (this.headerRowCount(groups, own.length) === 2) {
+      out.push(["", ...(places ? [""] : []), ...columns.map((c) => c.above), ...own.map(() => this.str(labels?.own)), "", ""]);
+    }
     out.push(tagRow);
     for (const paper of papers) {
       const present = new Set((paper.groups ?? []).flatMap((g) => g.present ?? []));
@@ -180,6 +189,7 @@ var TabellifyCsv = {
         paper.untitled ? this.str(labels?.untitled) : this.str(paper.title),
         ...(places ? [placeCell(paper)] : []),
         ...columns.map((c) => (present.has(c.tag) ? this.usedCell(paper, c.tag, labels) : "")),
+        ...own.map((c, i) => this.str(TabellifyCustomColumns.display(c, paper.own?.[i] ?? "", labels))),
         counting ? this.number(paper.count) : "",
         counting ? this.number(paper.total) : "",
       ]);
@@ -189,12 +199,14 @@ var TabellifyCsv = {
 
   /**
    * 2 when the screen shows two header rows (at least one real group has columns), else 1
-   * (only ungrouped tags, or no tag columns at all): spec F008 Q3.
+   * (only ungrouped tags, or no tag columns at all): spec F008 Q3. F009: own columns always
+   * have their header above them.
    * @param {Array<{ id: string, tags?: string[], ungrouped?: boolean }>} groups
+   * @param {number} [own]  How many own columns the table shows
    * @returns {1 | 2}
    */
-  headerRowCount(groups) {
-    return (groups ?? []).some((g) => !this.isUngrouped(g) && (g.tags ?? []).length > 0) ? 2 : 1;
+  headerRowCount(groups, own = 0) {
+    return own > 0 || (groups ?? []).some((g) => !this.isUngrouped(g) && (g.tags ?? []).length > 0) ? 2 : 1;
   },
 
   /**
@@ -227,7 +239,8 @@ var TabellifyCsv = {
       papers: (view?.papers ?? []).length,
       tagColumns: groups.reduce((sum, g) => sum + (g.tags ?? []).length, 0),
       groups: groups.filter((g) => !this.isUngrouped(g) && (g.tags ?? []).length > 0).length,
-      headerRows: this.headerRowCount(groups),
+      headerRows: this.headerRowCount(groups, view?.ownColumns?.length),
+      ...(view?.ownColumns?.length ? { ownColumns: view.ownColumns.length } : {}),
     };
   },
 
@@ -235,7 +248,7 @@ var TabellifyCsv = {
    * What each column of rows() is, and which group names cover several columns. Feature 008b
    * needs this for the Excel file (number cells, widths, merged cells); a CSV has neither.
    * @param {Parameters<typeof TabellifyCsv.rows>[0]} view
-   * @returns {{ kinds: Array<"title" | "places" | "tag" | "number">,
+   * @returns {{ kinds: Array<"title" | "places" | "tag" | "own" | "number">,
    *   merges: Array<{ from: number, count: number }>, headerRows: 1 | 2 }}
    */
   shape(view) {
@@ -246,8 +259,10 @@ var TabellifyCsv = {
       if (!this.isUngrouped(g) && count > 0) merges.push({ from: kinds.length, count });
       for (let i = 0; i < count; i++) kinds.push("tag");
     }
-    kinds.push("number", "number");
-    return { kinds, merges, headerRows: this.headerRowCount(view?.groups ?? []) };
+    const own = view?.ownColumns ?? [];
+    if (own.length > 0) merges.push({ from: kinds.length, count: own.length });
+    kinds.push(...own.map((c) => (c.type === "number" ? "number" : "own")), "number", "number");
+    return { kinds, merges, headerRows: this.headerRowCount(view?.groups ?? [], own.length) };
   },
 
   /**

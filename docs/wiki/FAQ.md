@@ -95,10 +95,11 @@ Yes. **Export Excel** under the table saves an `.xlsx` file with the same table.
 [Export](Export#the-excel-file).
 
 **Can a cell show the highlighted text instead of ✓?**
-Not yet. This is **Planned** for later.
+Yes. Set **Cells show** above the table to **Highlight text**. See
+[Table Builder](Table-Builder#what-the-tag-cells-show).
 
 **Can I add my own columns, such as year or study design?**
-Not yet. More column options are **Planned** for later.
+Yes. Click **Your columns…** above the table. See [Table Builder](Table-Builder#your-own-columns).
 
 **Will Tabellify extract information from papers automatically?**
 Not yet. AI-assisted filling of the table is **Planned** for later; work has not started.

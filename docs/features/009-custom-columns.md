@@ -1,6 +1,7 @@
 # Feature 009: your own columns
 
-- **Status:** Approved for building (owner's go-ahead, 2026-12-27; every recommendation below)
+- **Status:** Built (owner's go-ahead 2026-12-27, every recommendation below), **waiting for the
+  smoke test** in Zotero
 - **Branch:** `feat/009-custom-columns`
 - **Related ADRs:** **0029**, 0012, 0014, 0015, 0018, 0030
 - **Process:** prototype mode, one smoke test
@@ -20,20 +21,21 @@ exports.
 columns between tag columns, AI-filled own columns.
 
 ## Acceptance criteria
-- [ ] AC1 `[auto]` An **Add column** button asks for a name and a type (for choice: the list).
+- [x] AC1 `[auto]` **Your columns…** above the table opens a dialog whose **Add column** button takes a
+  name and a type (for choice: the list).
   Empty and repeated names are refused with a message.
-- [ ] AC2 `[auto]` Own columns come after the tag columns and before k/M, under the header "Your
+- [x] AC2 `[auto]` Own columns come after the tag columns and before k/M, under the header "Your
   columns". They never change k/M, "Tags used" or the codebook.
-- [ ] AC3 `[auto]` Clicking a cell, or Enter on it, opens an editor for its type. Enter or leaving
+- [x] AC3 `[auto]` Clicking a cell, or Enter on it, opens an editor for its type. Enter or leaving
   the cell saves; Esc cancels. A number that is not a number is refused with a message.
-- [ ] AC4 `[auto]` A value typed in one collection shows for the same paper in every collection.
-- [ ] AC5 `[auto]` Sorting: numbers by value, choices in list order, empty cells last.
-- [ ] AC6 `[auto]` Deleting a column asks first and names the number of values that go with it.
-- [ ] AC7 `[auto]` `columns.json` follows ADR-0012: never overwritten when damaged, newer or
+- [x] AC4 `[auto]` A value typed in one collection shows for the same paper in every collection.
+- [x] AC5 `[auto]` Sorting: numbers by value, choices in list order, empty cells last.
+- [x] AC6 `[auto]` Deleting a column asks first and names the number of values that go with it.
+- [x] AC7 `[auto]` `columns.json` follows ADR-0012: never overwritten when damaged, newer or
   changed in another tab; the typed value is not lost silently.
-- [ ] AC8 `[auto]` Exports have the columns after the tag columns, with the formula guard in the
+- [x] AC8 `[auto]` Exports have the columns after the tag columns, with the formula guard in the
   CSV.
-- [ ] AC9 `[auto]` The write guard has one new entry; nothing is written to the library; names and
+- [x] AC9 `[auto]` The write guard has one new entry; nothing is written to the library; names and
   values never reach Debug Output.
 - [ ] AC10 `[manual]` In the dev profile: add one column of each type, type values, restart
   Zotero, and the values are there.
@@ -44,8 +46,30 @@ columns between tag columns, AI-filled own columns.
 page with `textContent` or an input's `value`. A live library update while a cell is being
 edited must not close the editor: the redraw waits until the edit ends.
 
+**Saving.** An edit shows at once and joins a list of edits not yet on disk. If another tab saved
+first, the file is read again and the waiting edits are done again on top of it. If a write
+fails, the values stay on the page, a message says so, and the next edit tries again.
+
+**Rows stay put while you type,** also when the table is sorted by that column. They are sorted
+again when the table is next drawn.
+
 ## Data safety
 Reads nothing new. Writes `columns.json` only.
+
+## Smoke test (owner, dev profile)
+1. In the dev Zotero window, open the **Tabellify** tab, choose a collection, and click **Your
+   columns…** above the table.
+2. Add one column of each type (for Choice, type two choices, one per line) and click **Close**.
+   *What you should see:* the four columns under **Your columns**, left of k/M.
+3. Click cells and type or choose a value in each column; use Enter once and a click elsewhere
+   once. *What you should see:* the values stay.
+4. Type `abc` in the number column and press Enter. *What you should see:* a message, and the
+   cell stays open. Press Esc.
+5. Click **Export CSV** or **Export Excel**. *What you should see:* the columns and values in the
+   file.
+6. Type a value and close the tab without pressing Enter, then quit and start Zotero and open
+   the tab. *What you should see:* the values from step 3. Whether the last one is there too is
+   what this step finds out.
 
 ## Task breakdown
 | # | Task |

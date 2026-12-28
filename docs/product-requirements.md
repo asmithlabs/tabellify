@@ -54,7 +54,7 @@ Tabellify turns **curated tags** into **structured literature tables** inside Zo
 | 006d | Highlight text in table cells (the original F006 addition); spec `docs/features/006d-cell-content.md` | Built, waiting for the owner's smoke test |
 | F007 | Save / list / edit / delete table configurations (persistent); 007a "View table" modal, 007b saved tables | Done (v0.1.0) |
 | F008 | CSV export (then optional XLSX) | Done (v0.1.0) for CSV; XLSX (F008b) built, waiting for the owner's smoke test |
-| F009 | Column customization: user-created columns, drag-and-drop reorder, column types | Planned |
+| F009 | Column customization: user-created columns, drag-and-drop reorder, column types | Built, waiting for the owner's smoke test |
 | F010+ | AI-assisted extraction and classification. Owner's v2 idea: the user picks Claude or ChatGPT and enters their own API key, and the AI fills highlights from the table (exact behaviour to be specified; any library write needs a spec) | Planned (v2) |
 | F011 | Collection selection: tick several collections or subcollections (one library) for one table, and a "Subcollection" column (sortable, with row groups) showing where each paper sits; spec `docs/features/011-collection-selection.md`, ADR-0027 (Proposed). Answers Q6. Number overlaps the "F010+" range above: see spec F011 Q15 | Planned |
 
@@ -133,7 +133,7 @@ ADRs where CLAUDE.md rule 7 applies) before it is built. Order is not decided.
 | 010e AI-proposed columns | Idea only: the AI proposes codebook columns for a collection | Not planned (owner question F010 Q18) | — |
 | 006d | Highlight text in table cells (the original F006 addition) | Built, waiting for the owner's smoke test | `docs/features/006d-cell-content.md` |
 | F008b | XLSX export (F008 delivered CSV) | Built, waiting for the smoke test | `docs/features/008b-export-xlsx.md` |
-| F009 | Column customization: user-created columns, drag-and-drop reorder, column types | Planned | — |
+| F009 | Column customization: user-created columns, drag-and-drop reorder, column types | Built, waiting for the smoke test | `docs/features/009-custom-columns.md` |
 
 ## 9. Open product questions
 - **Q5 — Rows.** One row per paper (item) always, or optionally one row per annotation?

@@ -394,3 +394,56 @@ tabellify-reader-mark-unused = ☐
 tabellify-reader-no-codebook = No codebook yet. Create one in Tools → Tabellify…
 tabellify-reader-codebook-error = Could not read the codebook.
 tabellify-reader-counting = Counting…
+
+## Feature 009: your own columns. The button, the dialog's fixed texts and the Type list are set
+## in workspace.xhtml with data-l10n-id; the others are read from JavaScript (OWN_STRINGS). A
+## path or a typed value follows some messages as plain text. `tabellify-own-heading` is also
+## the header above the columns, on screen and in exported files.
+
+tabellify-own-columns = Your columns…
+tabellify-own-heading = Your columns
+tabellify-own-help = For facts that are not a highlight, such as study design. A value belongs to the paper, so it is the same in every collection. Tabellify keeps it in its own file on this computer; Zotero does not sync it.
+tabellify-own-none = No columns yet.
+tabellify-own-name-label = Name
+tabellify-own-type-label = Type
+tabellify-own-type-text = Text
+tabellify-own-type-number = Number
+tabellify-own-type-choice = Choice
+tabellify-own-type-yesno = Yes or no
+tabellify-own-choices-label = Choices, one per line
+tabellify-own-add = Add column
+tabellify-own-save = Save changes
+tabellify-own-cancel-edit = Cancel
+tabellify-own-close = Close
+tabellify-own-up = Up
+tabellify-own-down = Down
+tabellify-own-edit = Edit
+tabellify-own-delete = Delete
+tabellify-own-delete-question =
+    { $count ->
+        [0] Delete this column? It has no values.
+        [one] Delete this column and its { $count } value?
+       *[other] Delete this column and its { $count } values?
+    }
+tabellify-own-delete-confirm = Delete
+tabellify-own-delete-cancel = Cancel
+tabellify-own-yes = Yes
+tabellify-own-no = No
+# Screen-reader text of a cell without a value, after the column's name.
+tabellify-own-empty = empty
+tabellify-own-misfit = This value does not fit the column's type.
+tabellify-own-load-error = Your columns could not be loaded. The file was not changed:
+tabellify-own-newer = Your columns were saved by a newer version of Tabellify. The file was not changed:
+tabellify-own-save-error = Your columns could not be saved. Your latest values are only on this page until a save works. The next change tries again:
+tabellify-own-too-large = Your columns could not be saved, because the file would be too large. Your latest values are only on this page:
+tabellify-own-conflict = Another Tabellify tab deleted a column you were changing, so that change was left out.
+tabellify-own-error-name-empty = Type a name for the column.
+tabellify-own-error-name-taken = You already have a column with this name.
+tabellify-own-error-choices-empty = Type at least one choice.
+tabellify-own-error-limit-columns = You can have up to 50 columns.
+tabellify-own-error-limit-choices = A column can have up to 100 choices.
+tabellify-own-error-number = Not saved, because this is not a number. Use digits and a point, such as 1250 or 0.5:
+tabellify-own-error-choice = Not saved, because this is not one of the column's choices:
+tabellify-own-error-gone = Not saved, because this column was deleted:
+# Under "View table" while the table has own columns.
+tabellify-view-own-not-saved = A saved table leaves out your own columns. An export keeps them.
