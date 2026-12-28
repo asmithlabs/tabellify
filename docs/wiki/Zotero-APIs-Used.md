@@ -37,12 +37,14 @@ zotero.org developer guide.
 | `Zotero.Groups.getAll()`; `library.libraryID`, `libraryType`, `name` | F003b: the group libraries (no feeds) for the collection list; library names in the dropdown headings and the Saved tables list (group names are untrusted text, plain text only) | `workspace.js` |
 | `Zotero.Collections.getByLibrary(libraryID, true)`; `collection.id`, `name`, `parentID`, `key`, `libraryID`, `getChildItems()` | Collection list, subcollection walk, keys for layout and saved tables | `workspace.js` |
 | `item.isRegularItem()`, `getDisplayTitle()`, `getTags()`, `getAttachments()`, `key`; `Zotero.Items.get(ids)`; `isFileAttachment()`, `isAttachment()`, `isNote()`, `isAnnotation()`, `parentItem`; `attachment.getAnnotations()`; `annotation.getTags()` | Papers, titles, item and highlight tags | `workspace.js`, `reader-tags.js` |
+| `annotation.annotationText`, `annotationComment`, `annotationPageLabel`, `annotationSortIndex` (read only) | F006d: highlight text, comment and page in the table cells, in reading order | `workspace.js` |
 | Tag `type` 0 = manual, 1 = automatic | Only manual tags count | `tag-monitor-model.js` |
 | Zotero tag identity: `trim().normalize()`, exact case-sensitive match | Matching codebook names to Zotero tags | models |
 | `Zotero.Tags.getAll(libraryID)` | Tag suggestions from the chosen collection's library, My Library before a choice (includes highlight tags; owner runtime checks RT-S1 and RT-G2 passed) | `workspace.js` |
 | `Zotero.Notifier.registerObserver` / `unregisterObserver` | Live recount in the workspace (types `item-tag`, `collection-item`, `item`, `collection`, `group`; `group` added in F003b to rebuild the library list); refresh of the item pane section | `workspace.js`, `reader-tags.js` |
 | `Zotero.ItemPaneManager.registerSection` / `unregisterSection` | "Tabellify tags" section (ADR-0013) | `reader-tags.js` |
 | `Zotero.Prefs.get` / `set` (global, `extensions.tabellify.countItemTags`) | The counting switch; `set` only in the workspace | `workspace.js`, `reader-tags.js` |
+| `Zotero.Prefs.get` / `set` (global, `extensions.tabellify.cellContent`) | F006d: the **Cells show** choice | `workspace.js` |
 
 The read-only guarantee for these calls is recorded in api-notes; the write guard
 (`tests/static/write-guard.test.mjs`) fails on any library-write API in `src/`.

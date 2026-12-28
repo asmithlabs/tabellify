@@ -63,6 +63,9 @@ calculate with it).
 - **Title** as shown; "(untitled)" for a paper without a title.
 - **Tag cells:** `1` where the table shows ✓, **empty** otherwise. The ✓ follows the same
   counting rule as the screen, including **Also count tags on the paper itself**.
+  While [**Cells show**](Table-Builder#what-the-tag-cells-show) is set to highlight text, the cell
+  holds that text instead, as `text (p. 12) [comment]`, with one highlight per line inside the
+  cell. A ✓ without any text is still `1`.
 - **k and M:** the two numbers from the k/M cell. Both are empty when the table shows "–"
   (no codebook, or a codebook without tags).
 

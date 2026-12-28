@@ -78,6 +78,13 @@
  *   group ("Asthma · 3 papers"). A selection's manual order is kept under its selection key
  *   ("sel:…" in layout.json); saved tables store the selection (tables.json schema 2).
  *
+ * - F006d: "Cells show" in the table toolbar: a tag cell shows ✓, the text of the highlights
+ *   that carry the tag, or the text and their comments, each with its page. Which cells are
+ *   filled, k/M and sorting never change. What each cell holds is pure logic in
+ *   cell-content-model.js (TabellifyCellContent). "View table" and "Export CSV" show the same
+ *   text; a saved table keeps only the ✓ marks (tables.json is unchanged). The choice is the
+ *   pref extensions.tabellify.cellContent (a setting, not library data).
+ *
  * THE LIBRARY IS READ-ONLY. Every Zotero call here only reads (see the "Read-only
  * guarantee" row in docs/zotero-api-notes.md). Nothing is saved, changed or deleted in the
  * library: adding a tag to the codebook does NOT create a Zotero tag.
@@ -111,6 +118,7 @@
  * and library-list rebuilds run on the same debounce timer (both ended in onUnload).
  * F011 adds one click listener on "Choose several…" and four on the picker <dialog> (click,
  * change, keydown, close), all removed in onUnload; no observer, timer or pref.
+ * F006d adds one change listener on "Cells show", removed in onUnload.
  * Nothing is added to the main window, so bootstrap.js has nothing to undo. When the
  * plugin shuts down, tabellify.js closes this tab/window, which runs onUnload.
  *
@@ -379,6 +387,11 @@ var TabellifyWorkspace = {
     this.countItemTags = this.readCountItemTags();
     countBox.checked = this.countItemTags;
     countBox.addEventListener("change", this.onCountItemTagsChange);
+    // F006d: "Cells show" in the table toolbar (removed in onUnload).
+    const cellSelect = this.el("tabellify-cell-content");
+    this.cellContent = this.readCellContent();
+    cellSelect.value = this.cellContent;
+    cellSelect.addEventListener("change", this.onCellContentChange);
     try {
       // SEC-012: every `await` below is a pause during which the user can close the tab.
       // onUnload then runs (and sets `unloaded`) while this function is still waiting. So
@@ -982,6 +995,39 @@ var TabellifyWorkspace = {
   },
 
   /**
+   * F006d: what the tag cells show, a TabellifyCellContent mode. Read from the pref in
+   * init(), changed by onCellContentChange.
+   */
+  cellContent: "presence",
+
+  /** Read the "Cells show" choice from Zotero's prefs (full pref name, as above). */
+  readCellContent() {
+    try {
+      return TabellifyCellContent.mode(Zotero.Prefs.get(TabellifyCellContent.PREF, true));
+    } catch (e) {
+      Zotero.logError(e);
+      return TabellifyCellContent.DEFAULT_MODE;
+    }
+  },
+
+  /**
+   * "Cells show" changed: remember the choice and redraw from the data already read (the
+   * highlights' text is in monitorData, so no library read is needed).
+   */
+  onCellContentChange: (event) => {
+    const W = TabellifyWorkspace;
+    W.cellContent = TabellifyCellContent.mode(event.target.value);
+    try {
+      // A pref is a Tabellify setting, not library data (as in onCountItemTagsChange).
+      Zotero.Prefs.set(TabellifyCellContent.PREF, W.cellContent, true);
+    } catch (e) {
+      Zotero.logError(e);
+    }
+    W.renderMonitor();
+    W.log(`table: cells show = ${W.cellContent}`);
+  },
+
+  /**
    * Per-paper table order: a TabellifyTagMonitor.SORT_KEYS value, a tag column's key
    * (TabellifyTagMonitor.tagSortKey), or TabellifyTableLayout.MANUAL; and "asc"/"desc".
    */
@@ -1061,21 +1107,22 @@ var TabellifyWorkspace = {
         if (!entry) {
           const itemTags = item.getTags();
           let annotationTags = [];
+          let highlights = [];
           try {
-            annotationTags = this.annotationTags(item);
+            ({ tags: annotationTags, highlights } = this.readAnnotations(item));
           } catch (e) {
             // Show the paper with its item tags only, and say so above the table.
             annotationErrors++;
             this.log(`tag monitor: could not read the highlights of item ${item.id}; using its item tags only`);
             Zotero.logError(e);
           }
-          entry = { title: item.getDisplayTitle(), itemTags, annotationTags };
+          entry = { title: item.getDisplayTitle(), itemTags, annotationTags, highlights };
           read.set(item.id, entry);
           // `key`: read-only getter, 8 characters, the same on every computer and after
           // sync (docs/zotero-api-notes.md, F005c `item.key` row).
           keys.set(item.id, item.key);
         }
-        papers.push({ id: item.id, title: entry.title, collectionId, itemTags: entry.itemTags, annotationTags: entry.annotationTags });
+        papers.push({ id: item.id, title: entry.title, collectionId, itemTags: entry.itemTags, annotationTags: entry.annotationTags, highlights: entry.highlights });
       }
     }
     // `rootId`: the first collection in scope (the chosen collection for a single choice),
@@ -1087,22 +1134,42 @@ var TabellifyWorkspace = {
   },
 
   /**
-   * Tags on the highlights (and other annotations) of a paper's file attachments.
-   * All read-only getters (docs/zotero-api-notes.md, F005 rows).
+   * The highlights (and other annotations) of a paper's file attachments: all their tags,
+   * and (F006d) the text, comment and page of each one that has a tag, in reading order.
+   * All read-only getters (docs/zotero-api-notes.md, F005 and F006d rows). An annotation's
+   * text is null when it has none (note, image, ink); TabellifyCellContent handles that.
    * @param {object} item  A regular Zotero item
-   * @returns {Array<{ tag: string, type?: number }>}
+   * @returns {{ tags: Array<{ tag: string, type?: number }>, highlights: Array<{
+   *   text: string | null, comment: string | null, page: string | null,
+   *   tags: Array<{ tag: string, type?: number }> }> }}
    */
-  annotationTags(item) {
+  readAnnotations(item) {
     const ids = item.getAttachments(); // IDs, not items; trashed attachments left out
-    if (ids.length === 0) return [];
     const tags = [];
+    const highlights = [];
+    if (ids.length === 0) return { tags, highlights };
     for (const attachment of Zotero.Items.get(ids)) {
       // Only file attachments (PDF, EPUB, snapshot) have annotations; getAnnotations()
       // throws on link-only attachments.
       if (!attachment.isFileAttachment()) continue;
-      for (const annotation of attachment.getAnnotations()) tags.push(...annotation.getTags());
+      // The sort index is a fixed-width text that starts with the page, so comparing it as
+      // text gives the reading order (a new highlight may be last in Zotero's own list).
+      const order = (a) => String(a.annotationSortIndex ?? "");
+      const annotations = [...attachment.getAnnotations()]
+        .sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0));
+      for (const annotation of annotations) {
+        const own = annotation.getTags();
+        if (own.length === 0) continue;
+        tags.push(...own);
+        highlights.push({
+          text: annotation.annotationText,
+          comment: annotation.annotationComment,
+          page: annotation.annotationPageLabel,
+          tags: own,
+        });
+      }
     }
-    return tags;
+    return { tags, highlights };
   },
 
   /**
@@ -1150,6 +1217,16 @@ var TabellifyWorkspace = {
       result.papers = result.papers.map((p) => ({
         ...p,
         subcollections: TabellifySelection.placeLabels(data.collections, scope, p.collectionIds, labels),
+      }));
+    }
+    // F006d: the passages of each tag cell, only while the cells show text. A paper in two
+    // collections has two entries with the same highlights: the first one is enough.
+    if (this.cellContent !== TabellifyCellContent.PRESENCE) {
+      const highlights = new Map();
+      for (const p of data.papers) if (!highlights.has(p.id)) highlights.set(p.id, p.highlights);
+      result.papers = result.papers.map((p) => ({
+        ...p,
+        cells: TabellifyCellContent.cells(highlights.get(p.id), this.cellContent),
       }));
     }
     // Counts make sense only with a loaded codebook that has tags.
@@ -1233,6 +1310,9 @@ var TabellifyWorkspace = {
     }
     this.renderTableHeader(groups);
     this.updateTableToolbar();
+    // F006d: wider tag columns while the cells show text (workspace.css).
+    this.el("tabellify-items-table").classList.toggle(
+      "tabellify-cells-text", this.cellContent !== TabellifyCellContent.PRESENCE);
     // aria-sort tells screen readers (and our CSS arrow) which column sorts the table.
     for (const button of this.el("tabellify-items-table").querySelectorAll("button[data-sort]")) {
       const th = button.closest("th");
@@ -1756,7 +1836,9 @@ var TabellifyWorkspace = {
    * The cells of one paper row after the grip: Title, one cell per tag column (in `groups`
    * order) and k/M. Shared by the page table and the "View table" copy (F007a), so both
    * show the same ✓, labels and numbers. Text goes in with `textContent` or attributes only.
-   * @param {{ title: string, untitled: boolean, groups: Array<{ present: string[] }>, count: number, total: number }} paper
+   * F006d: a used cell with passages (`paper.cells`) shows their text instead of ✓.
+   * @param {{ title: string, untitled: boolean, groups: Array<{ present: string[] }>, count: number, total: number,
+   *   cells?: Map<string, Array<{ text: string, comment: string, page: string }>> }} paper
    * @param {Array<{ id: string, tags: string[] }>} groups
    * @param {boolean} counting
    * @param {(cell: Element, group: object, tag: string) => void} [decorate]  Extra
@@ -1793,7 +1875,15 @@ var TabellifyWorkspace = {
       // plain text, never parsed as markup.
       const label = `${tag}: ${has ? usedText : notUsedText}`;
       cell.title = label;
-      cell.setAttribute("aria-label", label);
+      const passages = has ? paper.cells?.get(tag) ?? [] : [];
+      if (passages.length > 0) {
+        // F006d: the text itself is the cell's content. No aria-label here: it would make a
+        // screen reader say "Used" instead of reading the text.
+        cell.classList.add("tabellify-cell-text");
+        cell.append(...passages.map((p) => this.passageElement(p)));
+      } else {
+        cell.setAttribute("aria-label", label);
+      }
       if (decorate) decorate(cell, group, tag);
       return cell;
     }));
@@ -1803,6 +1893,27 @@ var TabellifyWorkspace = {
     // plus a CSS ✓ in workspace.css). Only a class: no text or data changes.
     count.classList.toggle("tabellify-count-complete", counting && paper.total > 0 && paper.count === paper.total);
     return { title, place, tagCells, count };
+  },
+
+  /**
+   * F006d: one passage of a tag cell: the highlight's text, its comment and its page.
+   * SECURITY: text from a PDF or a synced group is untrusted: textContent only.
+   * @param {{ text: string, comment: string, page: string }} passage
+   * @returns {Element}
+   */
+  passageElement(passage) {
+    const block = this.html("div", "tabellify-passage");
+    const part = (className, text) => {
+      if (text === "") return;
+      const span = this.html("span", className);
+      // A real space between the parts, for screen readers and copied text.
+      span.textContent = block.children.length > 0 ? ` ${text}` : text;
+      block.append(span);
+    };
+    part("tabellify-passage-text", passage.text);
+    part("tabellify-passage-comment", passage.comment);
+    part("tabellify-passage-page", TabellifyCellContent.pageText(passage, this.text("tabellify-cell-page")));
+    return block;
   },
 
   /**
@@ -3970,6 +4081,8 @@ var TabellifyWorkspace = {
     "tabellify-csv-header-m",
     // F011: the Subcollection column (CSV header and the View table copy's header).
     "tabellify-column-subcollection",
+    // F006d: "p." before a highlight's page (table cells and CSV).
+    "tabellify-cell-page",
   ],
 
   /** True while an export runs (dialog open or writing): one click = one dialog. */
@@ -4025,6 +4138,8 @@ var TabellifyWorkspace = {
           m: this.text("tabellify-csv-header-m"),
           // F011: the Subcollection column's header (used only when the view shows it).
           subcollection: this.text("tabellify-column-subcollection"),
+          // F006d: before the page of a highlight's text (used only while cells show text).
+          page: this.text("tabellify-cell-page"),
         },
       );
       const stats = csv.stats;
@@ -4357,6 +4472,8 @@ var TabellifyWorkspace = {
     const saved = this.viewMode === "saved";
     this.el("tabellify-view-heading").textContent = this.text(saved ? "tabellify-view-heading-saved" : "tabellify-view-heading");
     this.el("tabellify-view-note").hidden = saved;
+    // F006d: say before "Save table" that the text is not kept.
+    this.el("tabellify-view-cells-note").hidden = saved || this.cellContent === TabellifyCellContent.PRESENCE;
     this.el("tabellify-view-save").textContent = this.text(saved ? "tabellify-view-save-changes" : "tabellify-view-save");
     this.renderViewMeta();
     this.updateViewControls();
@@ -5382,6 +5499,8 @@ var TabellifyWorkspace = {
     picker?.removeEventListener("close", TabellifyWorkspace.onPickerClose);
     TabellifyWorkspace.el("tabellify-monitor-count-item-tags")
       ?.removeEventListener("change", TabellifyWorkspace.onCountItemTagsChange);
+    TabellifyWorkspace.el("tabellify-cell-content")
+      ?.removeEventListener("change", TabellifyWorkspace.onCellContentChange);
     const section = TabellifyWorkspace.el("tabellify-codebook");
     section?.removeEventListener("click", TabellifyWorkspace.onCodebookClick);
     section?.removeEventListener("keydown", TabellifyWorkspace.onCodebookKeydown);

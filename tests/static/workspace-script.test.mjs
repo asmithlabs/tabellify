@@ -268,6 +268,9 @@ test("Count-item-tags switch: only this pref, global, by the model's name; only 
   assert.deepEqual(calls, [
     "get(TabellifyTagMonitor.COUNT_ITEM_TAGS_PREF, true)",
     "set(TabellifyTagMonitor.COUNT_ITEM_TAGS_PREF, W.countItemTags, true)",
+    // F006d: the "Cells show" choice.
+    "get(TabellifyCellContent.PREF, true)",
+    "set(TabellifyCellContent.PREF, W.cellContent, true)",
   ]);
   assert.doesNotMatch(js, /Zotero\.Prefs\.clear\b/);
   // No other source file writes a pref.
@@ -275,6 +278,33 @@ test("Count-item-tags switch: only this pref, global, by the model's name; only 
     "content/codebook-store.js", "content/tag-monitor-model.js"]) {
     assert.doesNotMatch(code(f), /Prefs\.(?:set|clear)\b|setBoolPref|setStringPref|setIntPref/, f);
   }
+});
+
+test("F006d AC9: cell-content-model.js uses no Zotero / DOM / IOUtils globals", () => {
+  const model = code("content/cell-content-model.js");
+  assert.match(model, /var TabellifyCellContent\b/, "model not found (check is vacuous)");
+  assert.match(model, /PREF:\s*"extensions\.tabellify\.cellContent"/);
+  assert.doesNotMatch(model, /\b(?:Zotero|window|document|IOUtils|PathUtils|Services|ChromeUtils)\b/);
+});
+
+test("F006d AC9: the Cells show list: markup, Fluent IDs, one option per mode, listener symmetry", () => {
+  const select = /<html:select id="tabellify-cell-content">([\s\S]*?)<\/html:select>/.exec(xhtml)?.[1] ?? "";
+  assert.deepEqual([...select.matchAll(/value="([^"]+)" data-l10n-id="tabellify-cell-content-([^"]+)"/g)].map((m) => [m[1], m[2]]),
+    [["presence", "presence"], ["highlights", "highlights"], ["comments", "comments"]]);
+  assert.match(xhtml, /<html:label for="tabellify-cell-content" data-l10n-id="tabellify-cell-content-label">/);
+  for (const id of ["label", "presence", "highlights", "comments"]) assert.ok(ftlIds.has(`tabellify-cell-content-${id}`), id);
+  assert.ok(ftlIds.has("tabellify-cell-page") && ftlIds.has("tabellify-view-cells-not-saved"));
+  assert.match(js, /cellSelect\.addEventListener\("change", this\.onCellContentChange\)/);
+  const onUnload = /onUnload:\s*\(\)\s*=>\s*\{([\s\S]*?)\n {2}\},/.exec(js)?.[1] ?? "";
+  assert.match(onUnload, /removeEventListener\("change", TabellifyWorkspace\.onCellContentChange\)/);
+});
+
+test("F006d AC8: workspace.js only reads the annotation fields recorded for F006d", () => {
+  const used = [...js.matchAll(/\.(annotation[A-Z]\w*)/g)].map((m) => m[1]);
+  assert.deepEqual([...new Set(used)].sort(), ["annotationComment", "annotationPageLabel", "annotationSortIndex", "annotationText"]
+    .concat("annotationErrors", "annotationTags").sort());
+  // A setter would change the library when saved: none of the fields is ever assigned.
+  assert.doesNotMatch(js, /\.annotation(?:Text|Comment|PageLabel|SortIndex)\s*=[^=]/);
 });
 
 test("F005c AC11: table-layout-model.js loads after tag-monitor-model.js, before workspace.js", () => {
@@ -431,6 +461,8 @@ test("F006a AC17 / F006b AC12 / F006c AC15 / F008 AC17 / F007b AC22: script orde
     "layout-store.js",
     "saved-tables-model.js",
     "tables-store.js",
+    // F006d: what the tag cells show, before the CSV model that uses it.
+    "cell-content-model.js",
     "csv-model.js",
     "csv-export.js",
     "workspace.js",

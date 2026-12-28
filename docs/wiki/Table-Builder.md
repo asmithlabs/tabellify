@@ -30,6 +30,21 @@ when you scroll down; a table with many tags scrolls sideways.
 Columns follow the codebook: tags you add, remove or move in the codebook appear, disappear
 or move in the table at once.
 
+## What the tag cells show
+
+**Cells show**, above the table, has three choices:
+
+- **✓ only:** a ✓ where the paper has the tag.
+- **Highlight text:** the text of the highlights that carry the tag, each with its page.
+- **Highlight text and comments:** the same, with your comments in italics.
+
+The choice does not change which cells are filled, the k/M numbers or the sorting. A cell keeps
+its ✓ when there is no text to show, for example when the tag is only on the paper itself or on
+an image. A very long highlight is cut after 8 lines; [**View table**](Saved-Tables) and
+[**Export CSV**](Export) have all of it.
+
+A **saved table** keeps only the ✓ marks, not the text. Tabellify remembers your choice.
+
 ## The Subcollection column
 
 The **Subcollection** column says where in your chosen collections each paper is filed. It
@@ -186,8 +201,7 @@ layout, your changes are not saved and the file is left alone; see
 
 These are not available yet:
 
-- **Highlight text in cells:** the text of the highlights that carry a tag, instead of a ✓,
-  with a choice per table of what the cells show.
+- **Highlight text in saved tables.**
 - **More column options:** your own columns, column types, hiding columns and column widths.
 
 One row per highlight, instead of one row per paper, is an open question and not planned

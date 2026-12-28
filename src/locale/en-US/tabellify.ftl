@@ -209,6 +209,14 @@ tabellify-table-ungrouped-label = Ungrouped
 # Tooltip and screen-reader text of a tag cell: ✓ (the paper has the tag) or empty.
 tabellify-table-tag-used = Used
 tabellify-table-tag-not-used = Not used
+# Feature 006d: the "Cells show" list in the table toolbar (labels set in workspace.xhtml),
+# and the short word before a page number after a highlight's text: "p. 12" (read from
+# JavaScript without arguments; workspace.js adds the page).
+tabellify-cell-content-label = Cells show
+tabellify-cell-content-presence = ✓ only
+tabellify-cell-content-highlights = Highlight text
+tabellify-cell-content-comments = Highlight text and comments
+tabellify-cell-page = p.
 tabellify-table-manual-order = Manual order
 tabellify-table-clear-manual = Clear manual order
 tabellify-table-reset-columns = Reset columns
@@ -277,6 +285,8 @@ tabellify-view-heading = View table
 tabellify-view-not-saved = Not saved yet. Save table keeps this table with its name and description.
 tabellify-view-name-label = Name
 tabellify-view-name-help = Used as the name of the exported CSV file.
+# Feature 006d: shown under the line above while the table's cells show highlight text.
+tabellify-view-cells-not-saved = A saved table keeps only the ✓ marks, not the highlight text. Export CSV keeps the text.
 tabellify-view-description-label = Description
 tabellify-view-table-region =
     .aria-label = Table preview

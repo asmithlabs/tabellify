@@ -15,6 +15,9 @@ import vm from "node:vm";
 const file = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "content", "csv-model.js");
 const sandbox = vm.createContext({});
 vm.runInContext(readFileSync(file, "utf8"), sandbox, { filename: file });
+// Feature 006d: used only for papers with `cells` (the tests above that part never need it).
+const cellFile = join(dirname(file), "cell-content-model.js");
+vm.runInContext(readFileSync(cellFile, "utf8"), sandbox, { filename: cellFile });
 const C = sandbox.TabellifyCsv;
 
 // Arrays made inside the sandbox have a different prototype; compare as plain JSON values.
@@ -356,4 +359,39 @@ test("F011 AC14: a missing or odd subcollections list gives an empty cell, never
   const text = C.build(view, PLACE_LABELS).text;
   assert.doesNotMatch(text, /undefined|null/);
   assert.equal(text, "﻿Title,Subcollection,Tags used (k),Codebook tags (M)\r\nA,,,\r\nB,,,\r\nC,; @x,,\r\n");
+});
+
+// ---------------------------------------------------------------------------------------
+// Feature 006d: highlight text in the tag cells
+// ---------------------------------------------------------------------------------------
+
+test("006d AC6: a used cell with passages holds their text, page and comment; ✓ without text stays 1", () => {
+  const view = {
+    counting: true,
+    groups: [{ id: "g1", name: "Exposure", tags: ["Heat index", "Temperature", "Humidity"] }],
+    papers: [{
+      title: "Smith 2020", count: 2, total: 3, groups: [{ id: "g1", present: ["Heat index", "Temperature"] }],
+      cells: new Map([
+        ["Heat index", [
+          { text: "We used the heat index, daily.", comment: "", page: "4" },
+          { text: "=SUM(A1)", comment: "check", page: "" },
+        ]],
+        // Text for a tag that does not count here must not fill the cell.
+        ["Humidity", [{ text: "Humidity was high", comment: "", page: "5" }]],
+      ]),
+    }],
+  };
+  const rows = plain(C.rows(view, { ...LABELS, page: "p." }));
+  assert.deepEqual(rows[2], ["Smith 2020", "We used the heat index, daily. (p. 4)\n=SUM(A1) [check]", "1", "", "2", "3"]);
+  const text = C.toCsv([rows[2]]);
+  assert.ok(text.includes('"We used the heat index, daily. (p. 4)\n=SUM(A1) [check]"'), "line break kept inside quotes");
+});
+
+test("006d AC6: the formula guard covers highlight text", () => {
+  const view = {
+    counting: true, groups: [{ id: "g1", name: "G", tags: ["T"] }],
+    papers: [{ title: "P", count: 1, total: 1, groups: [{ id: "g1", present: ["T"] }],
+      cells: new Map([["T", [{ text: '=HYPERLINK("https://example.org")', comment: "", page: "1" }]]]) }],
+  };
+  assert.ok(C.build(view, { ...LABELS, page: "p." }).text.includes(`"'=HYPERLINK(""https://example.org"") (p. 1)"`));
 });

@@ -232,7 +232,7 @@ function load() {
   const sandbox = vm.createContext({ document, Zotero });
   for (const name of ["codebook-model.js", "codebook-store.js", "tag-script-model.js", "script-suggest-model.js",
     "tag-monitor-model.js", "selection-model.js", "table-layout-model.js", "regroup-model.js", "saved-tables-model.js", "tables-store.js",
-    "csv-model.js", "csv-export.js", "workspace.js"]) {
+    "cell-content-model.js", "csv-model.js", "csv-export.js", "workspace.js"]) {
     const file = join(contentDir, name);
     vm.runInContext(readFileSync(file, "utf8"), sandbox, { filename: file });
   }
@@ -3756,4 +3756,141 @@ test("F011: choosing the \"N collections\" entry again changes nothing; another 
   assert.equal(W.currentCollection, "9");
   assert.equal(W.multiSelection, null);
   assert.equal(d("tabellify-selection-summary").hidden, true);
+});
+
+// ---------------------------------------------------------------------------------------
+// Feature 006d: highlight text in the tag cells
+// ---------------------------------------------------------------------------------------
+
+/** monitorData() with the highlights behind its annotation tags. */
+function textMonitorData() {
+  const data = monitorData();
+  const h = (text, tags, more = {}) => ({ text, comment: null, page: null, tags: tags.map((tag) => ({ tag })), ...more });
+  data.papers[0].highlights = [h("Deaths rose <b>12%</b>", ["Mortality"], { page: "7", comment: "main result" })];
+  // "Heat index" is on an ink drawing only: no text, so its cell keeps the ✓.
+  data.papers[1].highlights = [h("Daily maximum", ["Temperature"]), h("Night minimum", ["Temperature"], { page: "3" }), h(null, ["Heat index"])];
+  data.papers[2].highlights = [];
+  return data;
+}
+
+/** setup() with highlight texts and "Cells show" set to `mode` through the real handler. */
+function textSetup(mode, options) {
+  const env = setup(options);
+  const prefs = [];
+  env.Zotero.Prefs = { get: () => undefined, set: (...args) => prefs.push(args) };
+  Object.assign(env.W.strings, EXPORT_TEXTS, { "tabellify-cell-page": "p.", "tabellify-column-title": "Title" });
+  env.W.untitledText = "(untitled)";
+  env.W.monitorData = textMonitorData();
+  env.W.renderMonitor();
+  env.W.onCellContentChange({ target: { value: mode } });
+  return { ...env, prefs };
+}
+const paperRow = (doc, title) => bodyRows(doc).find((tr) => tr.children[1].textContent === title);
+const cellOf = (tr, tag) => tr.children.find((td) => td.dataset.tag === tag);
+
+test("006d AC1/AC5: Highlight text shows each highlight with its page; ✓ without text stays; counts do not change", () => {
+  const before = bodyRows(setup().document).map(rowText);
+  const { document, prefs } = textSetup("highlights");
+  assert.deepEqual(bodyRows(document).map(rowText), before, "same filled cells, same k/M, same order");
+  const temperature = cellOf(paperRow(document, "Paper 2"), "Temperature");
+  assert.deepEqual(temperature.children.map((c) => c.textContent), ["Daily maximum", "Night minimum p. 3"]);
+  assert.ok(temperature.classList.contains("tabellify-cell-text"));
+  assert.equal(temperature.getAttribute("aria-label"), null, "a screen reader reads the text, not only Used");
+  const ink = cellOf(paperRow(document, "Paper 2"), "Heat index");
+  assert.equal(ink.children.length, 0);
+  assert.ok(ink.classList.contains("tabellify-tag-used") && !ink.classList.contains("tabellify-cell-text"));
+  assert.equal(ink.getAttribute("aria-label"), "Heat index: Used");
+  assert.ok(document.byId.get("tabellify-items-table").classList.contains("tabellify-cells-text"));
+  assert.deepEqual(prefs, [["extensions.tabellify.cellContent", "highlights", true]]);
+});
+
+test("006d AC5: comments appear only with Highlight text and comments; markup stays plain text", () => {
+  const off = cellOf(paperRow(textSetup("highlights").document, "Paper 1"), "Mortality");
+  assert.equal(off.textContent, "Deaths rose <b>12%</b> p. 7");
+  const on = cellOf(paperRow(textSetup("comments").document, "Paper 1"), "Mortality");
+  assert.equal(on.textContent, "Deaths rose <b>12%</b> main result p. 7");
+  assert.equal(on.children[0].children.length, 3, "text, comment and page: three spans, no parsed markup");
+});
+
+test("006d AC1: back to ✓ only gives exactly the old table; an unknown value is ✓ only", () => {
+  const { W, document } = textSetup("highlights");
+  W.onCellContentChange({ target: { value: "presence" } });
+  assert.equal(document.byId.get("tabellify-items-table").classList.contains("tabellify-cells-text"), false);
+  assert.equal(document.byId.get("tabellify-items-body").querySelectorAll(".tabellify-passage").length, 0);
+  W.onCellContentChange({ target: { value: "<b>" } });
+  assert.equal(W.cellContent, "presence");
+});
+
+test("006d AC1: the choice is read from the pref; a failing pref read gives ✓ only", () => {
+  const { W, Zotero } = load();
+  Zotero.Prefs = { get: (name, global) => (name === "extensions.tabellify.cellContent" && global === true ? "comments" : undefined) };
+  assert.equal(W.readCellContent(), "comments");
+  Zotero.Prefs = { get: () => { throw new Error("x"); } };
+  assert.equal(W.readCellContent(), "presence");
+});
+
+test("006d AC5: a tag that counts only through the paper itself shows ✓ beside text cells", () => {
+  const { document } = textSetup("highlights", { countItemTags: true });
+  const row = paperRow(document, "Paper 1");
+  assert.equal(cellOf(row, "Heat index").getAttribute("aria-label"), "Heat index: Used");
+  assert.equal(cellOf(row, "Mortality").textContent, "Deaths rose <b>12%</b> p. 7");
+});
+
+test("006d AC5: a paper filed in two collections shows each highlight once", () => {
+  const { W, document } = textSetup("highlights");
+  W.monitorData.papers.push({ ...W.monitorData.papers[1] });
+  W.renderMonitor();
+  assert.equal(cellOf(paperRow(document, "Paper 2"), "Temperature").children.length, 2);
+});
+
+test("006d AC6/AC7: View table and Export CSV carry the text; the modal says a saved table will not", async () => {
+  const io = fakeExportIo();
+  const { W, document } = textSetup("highlights");
+  W.exportIo = io;
+  const { body } = viewRows(W);
+  assert.ok(body.some((tr) => tr.textContent.includes("Night minimum p. 3")));
+  await W.onExportClick();
+  assert.ok(io.writes[0].text.includes('"Daily maximum\nNight minimum (p. 3)"'));
+  assert.ok(io.writes[0].text.includes("Deaths rose <b>12%</b> (p. 7)"));
+  const note = document.getElementById("tabellify-view-cells-note");
+  W.applyViewMode();
+  assert.equal(note.hidden, false);
+  W.viewMode = "saved";
+  W.applyViewMode();
+  assert.equal(note.hidden, true, "a saved table shows its own ✓ snapshot");
+  W.viewMode = "draft";
+  W.cellContent = "presence";
+  W.applyViewMode();
+  assert.equal(note.hidden, true);
+});
+
+test("006d AC7: a snapshot taken while text is shown has the same shape as before (no highlight text)", () => {
+  const { W, sandbox } = textSetup("comments");
+  const built = sandbox.TabellifySavedTables.buildSnapshot(W.pageView(), { keyOf: () => "ITEM0101", collectionName: "C", takenAt: "2026-12-26T00:00:00.000Z" });
+  assert.equal(built.ok, true);
+  assert.deepEqual(Object.keys(built.snapshot.rows[0]).sort(), ["itemKey", "present", "subcollections", "title", "untitled"]);
+  assert.ok(!JSON.stringify(built.snapshot).includes("Deaths rose"));
+});
+
+test("006d AC8: readAnnotations reads tagged annotations in reading order and skips link-only files", () => {
+  const { W, Zotero } = load();
+  const ann = (sort, text, tags) => ({ annotationSortIndex: sort, annotationText: text, annotationComment: null,
+    annotationPageLabel: "1", getTags: () => tags.map((tag) => ({ tag })) });
+  const files = {
+    1: { isFileAttachment: () => true, getAnnotations: () => [
+      ann("00004|000010|00000", "later", ["B"]), ann("00000|000500|00000", "first", ["A", "B"]), ann("00001|000000|00000", "untagged", [])] },
+    2: { isFileAttachment: () => false, getAnnotations: () => { throw new Error("link-only"); } },
+  };
+  Zotero.Items = { get: (ids) => ids.map((id) => files[id]) };
+  const read = W.readAnnotations({ getAttachments: () => [1, 2] });
+  assert.deepEqual([...read.highlights].map((h) => h.text), ["first", "later"]);
+  assert.deepEqual([...read.tags].map((t) => t.tag), ["A", "B", "B"]);
+  const none = W.readAnnotations({ getAttachments: () => [] });
+  assert.equal(none.tags.length + none.highlights.length, 0);
+});
+
+test("006d AC8: Debug Output of a switch names the mode only, never text, titles or tags", () => {
+  const { debug } = textSetup("comments");
+  assert.ok(debug.includes("Tabellify: workspace: table: cells show = comments"));
+  for (const secret of ["Deaths rose", "main result", "Paper 1", "Mortality"]) assert.ok(!debug.join("\n").includes(secret), secret);
 });

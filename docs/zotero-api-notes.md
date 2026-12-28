@@ -365,6 +365,17 @@ Abbreviations used in the Source column:
 | `dataObject.isEditable(op = 'edit')` → `library.editable` (feeds excepted); `_initSave` throws `"Cannot edit " + objectType + " in library " …` when not editable; group annotations created by other users are not editable | F010 (010d): disable writes in read-only libraries; never erase another member's annotation | Verified (source) | 10.0.9 | src10:`…/xpcom/data/dataObject.js` (`Zotero.DataObject.prototype.isEditable = function (_op = 'edit') {` … `return library.editable;`; `_initSave` error text); src10:`…/xpcom/data/item.js` ("Group library annotations created by other users aren't editable"; imported file attachments also need `filesEditable`) | Read-only checks. Existing row `library.editable` (F003b) covers the library flag |
 | `item.setTags([{ tag, type? }])` | F010 (010d): codebook tag + marker tag on a new annotation | Verified (source, **by usage**; definition not read) | 10.0.9 | src10:`…/xpcom/annotations.js` `saveFromJSON` (`item.setTags((json.tags \|\| []).map(t => ({ tag: t.name })));`); tag type rules: existing row "Tag `type` values" | **Write** (on save). Planned allow-list: `content/ai-annotation-writer.js` only |
 
+### Feature 006d rows (highlight text in table cells; read-only)
+
+Read in the raw source files at tag **`10.0.9`** on 2026-12-26. Runtime check: the smoke test in
+`docs/features/006d-cell-content.md`.
+
+| API | Used for | Status | Version | Source | Notes |
+|---|---|---|---|---|---|
+| Getters `annotation.annotationText`, `annotationComment`, `annotationPageLabel`, `annotationSortIndex` | F006d: what a tag cell shows, its page, and the reading order | Verified (source). **Internal** | 10.0.9 | src10:`…/xpcom/data/item.js` ("Main annotation properties (required for items list display)": the getter runs `this._requireData('annotation'); return this._getLatestField(field);`) | Synchronous. `waitForDataLoad("item")` loads every type in `_dataTypes`, `annotation` and `annotationDeferred` included (`dataObjects.js` `loadAll`). Text exists only for highlights and underlines, else `null`; the page label is empty for many EPUB and snapshot annotations. Setters exist on the same names: Tabellify never assigns them (`workspace-script.test.mjs`) |
+| Order of `attachment.getAnnotations()` | F006d: reading order | Verified (source) | 10.0.9 | src10:`…/xpcom/data/items.js` (`"ORDER BY parentItemID, sortIndex"` when a library is loaded) | Tabellify still sorts by `annotationSortIndex` as text: whether an annotation added later is inserted in order was not checked |
+| `Zotero.Prefs.get` / `set(name, value, true)` with a **string** value for a pref without a default | F006d: `extensions.tabellify.cellContent` | Verified (source) | 10.0.9 | src10:`…/xpcom/prefs.js` | Same calls as the F005 boolean pref |
+
 ## Runtime checks for owner
 
 Run these in the **dev profile only**: Tools → Developer → Run JavaScript. Tick "Run as
